@@ -182,18 +182,42 @@ service cloud.firestore {
     // the commissioner's rollover before any of it reaches a roster, so a
     // manager writing a name here can at worst give themselves an error
     // message on rollover day.
+    //
+    // NOT here, deliberately: earnings, segmentEarnings, segmentFees, mulligans
+    // and allowance. They are the league's scoring and money, and every writer
+    // of them is a commissioner flow (TournamentResultsPanel, processTournamentData,
+    // AddTransactionModal, mulliganReversal). They used to be listed, which let
+    // any manager rewrite their own earnings from the browser console.
+    //
+    // transactionFees stays, because a manager's own add/drop and waiver cancel
+    // legitimately move it (AddDropPlayerModal, RostersView.deleteWaiver). It is
+    // bounded by transactionFeesSane() below, but it is still a client-computed
+    // number a manager can set — the real fix is deriving it from the
+    // transactions collection (api/_rules.js already knows how), after which it
+    // can leave this list too.
     function managerEditableTeamFields() {
       return ['name', 'abbr', 'roster', 'lineup', 'backup', 'notificationPrefs',
-              'email', 'displayName', 'allowance', 'registryOverrides',
-              'earnings', 'segmentEarnings', 'segmentFees', 'transactionFees',
-              'mulligans', 'keepers'];
+              'email', 'displayName', 'registryOverrides', 'transactionFees',
+              'keepers'];
+    }
+
+    // A fee total is a non-negative number, and a single manager write may not
+    // swing it by more than a plausible handful of transactions.
+    function transactionFeesSane() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['transactionFees'])
+        || (request.resource.data.transactionFees is number
+            && request.resource.data.transactionFees >= 0
+            && math.abs(request.resource.data.transactionFees
+                        - resource.data.get('transactionFees', 0)) <= 100);
     }
 
     match /teams/{teamId} {
       allow read:   if signedIn();
       allow create, delete: if isCommish();
       allow update: if isCommish()
-                    || (ownsTeam(teamId) && onlyChanges(managerEditableTeamFields()));
+                    || (ownsTeam(teamId)
+                        && onlyChanges(managerEditableTeamFields())
+                        && transactionFeesSane());
     }
 
     // ── Transactions ────────────────────────────────────────────────────────
@@ -266,7 +290,10 @@ service cloud.firestore {
     // commissioner-only without breaking it.
     match /app_metadata/{key} {
       allow read: if signedIn();
-      allow write: if isMember();
+      allow write: if isCommish()
+                   || (isMember()
+                       && key == 'players_last_updated'
+                       && request.resource.data.keys().hasOnly(['key', 'value']));
     }
 
     // ── sfgl_data ───────────────────────────────────────────────────────────
@@ -279,7 +306,15 @@ service cloud.firestore {
     // every manager save in the league.
     match /sfgl_data/{key} {
       allow read: if signedIn();
-      allow write: if isCommish() || (isMember() && key == 'player-registry');
+      allow write: if isCommish()
+                   || (isMember()
+                       && key == 'player-registry'
+                       // Same {key, value} envelope sfglDataApi.set writes, and
+                       // the registry itself must be a map — not a string or a
+                       // list a stray client could replace it with.
+                       && request.resource.data.keys().hasOnly(['key', 'value'])
+                       && request.resource.data.key == 'player-registry'
+                       && request.resource.data.value is map);
     }
 
     // ── Commissioner-owned league data ──────────────────────────────────────
@@ -313,12 +348,22 @@ service cloud.firestore {
     // Whose TURN it is is not checked here. It would need the derived board —
     // the snake order with trades applied — which is a computation, not a
     // stored field, and rules cannot run it. The draft screen enforces the
-    // clock and the commissioner can undo; what these rules guarantee is the
-    // part that matters for tamper-proofing, which is that nobody writes a
-    // pick into someone else's slot.
+    // clock and the commissioner can undo.
+    //
+    // KNOWN GAP: these rules do NOT stop a manager writing a pick for a slot
+    // that belongs to another team. They tie the document id to the pick's own
+    // season/overall and require the writer to own the team named on it, but
+    // which team OWNS slot N is the derived board. Closing this needs the board
+    // persisted on draft_state (slot → owning teamId) so a rule can read it.
     function draftIsRunning(season) {
       return exists(/databases/$(database)/documents/draft_state/$(season))
         && get(/databases/$(database)/documents/draft_state/$(season)).data.get('status', '') == 'drafting';
+    }
+
+    // Mirrors _pickId() in src/api/firebase.js: the overall number, zero-padded
+    // to three digits ("001" … "999").
+    function pad3(n) {
+      return n < 10 ? '00' + string(n) : (n < 100 ? '0' + string(n) : string(n));
     }
 
     match /draft_picks/{pickId} {
@@ -326,6 +371,11 @@ service cloud.firestore {
       allow create: if isCommish()
                     || (isMember()
                         && ownsTeam(request.resource.data.get('teamId', null))
+                        // The document id IS the slot. Without this a manager
+                        // could write {teamId: mine} to any id, including a
+                        // slot belonging to someone else's draft position.
+                        && pickId == string(request.resource.data.get('season', 0))
+                                     + '-' + pad3(request.resource.data.get('overall', 0))
                         && draftIsRunning(string(request.resource.data.get('season', 0))));
       allow update, delete: if isCommish();
     }

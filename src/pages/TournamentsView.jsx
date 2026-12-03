@@ -229,7 +229,7 @@ export const TournamentsView = ({
       setExpandedTournament(completedSorted[0].name);
       setHasAutoExpanded(true);
     }
-  }, [completedSorted.length, hasAutoExpanded, localTournaments]);
+  }, [completedSorted, hasAutoExpanded, localTournaments]);
 
   const toggleExpansion = (name) => setExpandedTournament(prev => prev === name ? null : name);
 

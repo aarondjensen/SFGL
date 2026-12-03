@@ -354,3 +354,16 @@ html { scrollbar-gutter: stable; }
 .modal-feel-lift:active:not(:disabled) {
   transform: translateY(0);
 }
+
+/* ── Reduced motion ──
+   Honour the OS setting: kill the decorative loops (pulses, dots, spinners)
+   and collapse transitions. Elements still reach their end state — only the
+   travel is removed — so nothing depends on an animationend that never fires. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

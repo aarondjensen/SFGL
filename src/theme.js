@@ -64,6 +64,9 @@ export const scrim      = (a) => withAlpha(HUES.scrim, a);
 export const colors = {
   // Backgrounds
   pageBg:        '#111d2e',
+  // The sticky header and bottom nav. Gold-tinted while commish mode is on.
+  shellBg:       'rgba(8, 18, 40, 0.97)',
+  shellBgCommish: 'rgba(58, 47, 12, 0.97)',
   cardBg:        white(0.03),
   cardBgHover:   white(0.055),
   rowHover:      white(0.04),

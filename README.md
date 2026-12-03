@@ -68,8 +68,10 @@ Plain Node scripts, no runner, no config. Each is self-contained and prints its
 own results:
 
 ```bash
-for f in scripts/test-*.mjs; do node "$f"; done
+npm run build && npm test      # npm test = scripts/run-tests.mjs: runs every test-*.mjs, prints a summary
 ```
+
+CI (`.github/workflows/ci.yml`) runs lint, a warning-free build and `npm test` on every push.
 
 `scripts/test-bundle-budget.mjs` reads `dist/`, so run `npm run build` first.
 

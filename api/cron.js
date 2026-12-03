@@ -13,6 +13,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getAuth } from 'firebase-admin/auth';
 import { isEventEnabled, dedupeTokenDocs, extractNextData } from './_constants.js';
+import { safeEqual } from './_auth.js';
 import { NameSet, namesMatch, auditNames, suggestMatches, SUSPECTED_MISMATCH_SCORE } from './_playerNames.js';
 import {
   SEASON, getETNow, abbreviateName, waiverCutoff, getTournamentLockHourET, getTeeTimeLockMs,
@@ -2677,7 +2678,7 @@ async function requireCommissioner(req) {
 
   // Ops escape hatch: the shared cron secret is equally privileged.
   const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && token === cronSecret) return null;
+  if (cronSecret && safeEqual(token, cronSecret)) return null;
 
   try {
     const decoded = await getAuth(getApp()).verifyIdToken(token);
@@ -2703,7 +2704,7 @@ export default async function handler(req, res) {
     if (!cronSecret) {
       return res.status(503).json({ error: 'CRON_SECRET not configured' });
     }
-    if (req.headers.authorization !== `Bearer ${cronSecret}`) {
+    if (!safeEqual(req.headers.authorization || '', `Bearer ${cronSecret}`)) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
   }

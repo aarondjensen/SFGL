@@ -12,6 +12,7 @@ const HEADERS = {
 };
 
 import { extractNextData, nameToSlug } from './_constants.js';
+import { safeEqual } from './_auth.js';
 import { NameMap, NameSet, resolveAlias } from './_playerNames.js';
 
 function walkAll(obj, fn) {
@@ -1181,6 +1182,18 @@ export default async function handler(req, res) {
 
   // ?debug=1&probe=<url> — see probeUrl. Answered before any of the normal
   // work, since the whole point is to test one URL cheaply.
+  // The probes make outbound fetches on the caller's behalf, so they are an
+  // operator tool, not a public one: CRON_SECRET required, and never cached.
+  const wantsProbe = isDebug && (req.query.probe || req.query.probeEg);
+  if (wantsProbe) {
+    res.setHeader('Cache-Control', 'no-store');
+    const secret = process.env.CRON_SECRET;
+    const given = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    if (!secret || !safeEqual(given, secret)) {
+      return res.status(401).json({ error: 'probe requires Authorization: Bearer CRON_SECRET' });
+    }
+  }
+
   if (isDebug && req.query.probe) {
     return res.status(200).json({
       probe: String(req.query.probe),

@@ -1,0 +1,27 @@
+# The repo's workflow merges straight to main with no PR, so this is the only
+# gate between a commit and Vercel's production deploy (and, via live-load,
+# every phone). It runs the same three checks CLAUDE.md lists, plus a
+# warning-free-build check.
+name: CI
+on:
+  push:
+    branches: ['**']
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - name: Build (must emit no warnings)
+        run: |
+          npm run build 2>&1 | tee build.log
+          if grep -qiE 'warn|circular|dynamically imported' build.log; then
+            echo '::error::build emitted warnings'; exit 1
+          fi
+      - run: npm test

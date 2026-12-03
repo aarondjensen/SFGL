@@ -15,12 +15,27 @@
 // treating it as the single import surface for anything push-related.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { auth } from './_init.js';
+
+// The server authenticates by verifying the caller's Firebase ID token. Team
+// ids in the body are only claims about which team the caller acts as.
+const authHeaders = async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  } catch (e) {
+    console.warn('[pushSend] could not read ID token:', e?.message || e);
+  }
+  return headers;
+};
+
 /**
  * Trigger a commish-authorized push (test or commishModified events).
  *
  * Used by AdminView (test pushes) and TransactionsView (when commish modifies
- * a manager's roster). Uses the same commish-team-lookup auth as test pushes
- * — no CRON_SECRET required client-side.
+ * a manager's roster). Authenticated by the commissioner's ID token — no
+ * CRON_SECRET client-side.
  *
  * @param {Object} opts
  * @param {string} opts.event            — 'test' or 'commishModified'
@@ -33,7 +48,7 @@
 export const sendCommishPush = async ({ event, commishTeamId, recipients, title, body, deepLink = '#standings' }) => {
   const resp = await fetch('/api/push', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders(),
     body: JSON.stringify({
       event,
       title,
@@ -55,11 +70,9 @@ export const sendCommishPush = async ({ event, commishTeamId, recipients, title,
  * dispatch — currently 'freeAgent' (FA add/drop broadcast) and 'results'
  * (tournament results broadcast).
  *
- * Auth: just verifies the asTeamId is a real team in the league (no
- * commissioner check). Suitable for a small trusted league. The event
- * type whitelist on the server (MANAGER_ALLOWED_EVENTS) bounds what
- * events this path can trigger, so a spoofed team ID still can't send
- * arbitrary push types.
+ * Auth: the server verifies the caller's ID token and that they own `teamId`
+ * (team_claims). The event whitelist on the server (MANAGER_ALLOWED_EVENTS)
+ * still bounds which events this path can trigger.
  *
  * @param {Object} opts
  * @param {string} opts.event       — 'freeAgent' or 'results'
@@ -72,7 +85,7 @@ export const sendCommishPush = async ({ event, commishTeamId, recipients, title,
 export const sendManagerPush = async ({ event, teamId, recipients, title, body, deepLink = '#standings' }) => {
   const resp = await fetch('/api/push', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders(),
     body: JSON.stringify({
       event,
       title,

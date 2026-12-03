@@ -826,7 +826,8 @@ export const teamsApi = {
   },
 
   /**
-   * FULL-COLLECTION REPLACE — reserved for explicit commissioner bulk
+   * FULL-COLLECTION REPLACE (formerly `setAll` — renamed so it reads as the
+   * destructive operation it is and can't be picked up by habit). Reserved for explicit commissioner bulk
    * operations (season import / restore). Upserts every local doc, then
    * deletes any remote doc not in the local set. Do NOT use this for
    * ordinary roster/lineup edits: it persists the caller's entire in-memory
@@ -834,7 +835,7 @@ export const teamsApi = {
    * changes. Ordinary edits go through upsertMany/update (see
    * useLeague.updateTeams / updateTeam).
    */
-  async setAll(teams) {
+  async replaceAll(teams) {
     if (!Array.isArray(teams)) return [];
     const snap = await getDocs(collection(db, 'teams'));
     const remoteIds = new Set(snap.docs.map(d => d.id));
@@ -1011,7 +1012,7 @@ export const tournamentsApi = {
   },
 
   async setAll(tournaments) {
-    // Same Wave A hotfix as teamsApi.setAll — see comment there. Real-time
+    // Same Wave A hotfix as teamsApi.replaceAll — see comment there. Real-time
     // subscriptions made the delete-all-then-insert pattern emit transient
     // empty / partial snapshots that clobbered local state mid-write.
     if (!Array.isArray(tournaments)) return [];

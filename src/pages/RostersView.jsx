@@ -536,7 +536,10 @@ export const RostersView = ({
   }, [selectedTeam, teams, loggedInTeamId, setSelectedTeam]);
 
   const team          = teams.find(t => t.id === selectedTeam);
-  const currentRoster = useRoster(team, transactions, activeTournamentIndex, tournaments) || [];
+  const rosterFromHook = useRoster(team, transactions, activeTournamentIndex, tournaments);
+  // Memoised on the hook's result: `|| []` made a fresh array every render,
+  // which re-ran every callback and memo that depends on the roster.
+  const currentRoster = useMemo(() => rosterFromHook || [], [rosterFromHook]);
   const windowStatus  = useWindowStatus(activeTournament, resolvedSettings);
   // Ownership is the immutable uid→team claim, never the editable owner name.
   const isOwnTeam     = (!!loggedInTeamId && team?.id === loggedInTeamId) || isCommissioner;

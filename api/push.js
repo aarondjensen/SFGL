@@ -2,7 +2,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Server-side FCM push sender for SFGL.
 //
-// POST /api/push  (requires Authorization: Bearer ${CRON_SECRET})
+// POST /api/push  (requires Authorization: Bearer <CRON_SECRET | Firebase ID token>)
 //
 // Body:
 //   {
@@ -21,9 +21,9 @@
 //     cleanedUp:    number  — invalid tokens that were removed from Firestore
 //   }
 //
-// Authentication: uses the same CRON_SECRET as the rest of api/cron.js, so
-// only our own server-side code (cron jobs, AdminView via authenticated
-// fetch) can trigger pushes. External callers get 401.
+// Authentication: CRON_SECRET for server-to-server, or a verified Firebase ID
+// token (commissioner claim, or ownership of the team in asTeamId). Callers
+// that prove neither get 401/403.
 //
 // Wave J Round 6: web push notifications, batch 1 (scaffolding). This
 // endpoint is callable today but no event triggers are wired up yet — only
@@ -33,7 +33,13 @@
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
+import { getAuth } from 'firebase-admin/auth';
 import { isEventEnabled, dedupeTokenDocs } from './_constants.js';
+import { safeEqual, bearerToken } from './_auth.js';
+
+const ALLOWED_ORIGINS = new Set(['https://www.sfglgolf.com', 'https://sfglgolf.com']);
+const MAX_TITLE = 120;
+const MAX_BODY = 400;
 
 // ── Firebase Admin init (mirrors api/cron.js pattern) ───────────────────────
 function getApp() {
@@ -48,7 +54,10 @@ const messaging = getMessaging(getApp());
 
 export default async function handler(req, res) {
   // CORS preflight
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // Credentialed bearer-token endpoint: reflect only our own origins, not '*'.
+  const origin = req.headers.origin;
+  res.setHeader('Access-Control-Allow-Origin', ALLOWED_ORIGINS.has(origin) ? origin : 'https://www.sfglgolf.com');
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   if (req.method === 'OPTIONS') return res.status(200).end();
@@ -62,26 +71,32 @@ export default async function handler(req, res) {
   if (!event || !title || !body) {
     return res.status(400).json({ error: 'missing required fields: event, title, body' });
   }
+  if (typeof title !== 'string' || typeof body !== 'string' || title.length > MAX_TITLE || body.length > MAX_BODY) {
+    return res.status(400).json({ error: `title (<=${MAX_TITLE}) and body (<=${MAX_BODY}) must be short strings` });
+  }
   if (!recipients) {
     return res.status(400).json({ error: 'missing recipients (use "all" or an array of teamIds)' });
   }
+  // Only in-app hash routes. The value is echoed into a notification link, so
+  // never accept an arbitrary string from the caller.
+  if (deepLink !== undefined && !/^#?[a-z0-9-]{1,40}$/i.test(String(deepLink))) {
+    return res.status(400).json({ error: 'invalid deepLink' });
+  }
 
   // ── Auth ──────────────────────────────────────────────────────────────────
-  // Three auth paths (most → least privileged):
-  //   1. CRON_SECRET (server-to-server). Trusted, can send any event to anyone.
-  //      Used by cron jobs (waivers, lineup-reminder, process-results).
-  //   2. Commish auth (asCommishOfTeamId + verified isCommissioner=true).
-  //      Trusted to send a defined whitelist of events. Used by AdminView
-  //      ('test') and TransactionsView ('commishModified').
-  //   3. Manager auth (asTeamId + verified team exists in the league).
-  //      Lightest verification — used for events where ANY manager triggers
-  //      a push (e.g. 'freeAgent' broadcasts to the league when a manager
-  //      adds a free agent).
+  // Three paths, all of which prove WHO is calling:
+  //   1. CRON_SECRET (server-to-server). Can send any event to anyone.
+  //   2. A Firebase ID token carrying the `commissioner` custom claim. May send
+  //      COMMISH_ALLOWED_EVENTS.
+  //   3. A Firebase ID token for a signed-in, non-guest user who owns the team
+  //      named in `asTeamId` (team_claims/{asTeamId}.uid === token uid). May
+  //      send MANAGER_ALLOWED_EVENTS.
   //
-  // Auth is bounded by the per-path event whitelist, so even if someone
-  // spoofs asTeamId they can only trigger event types we've explicitly
-  // permitted via that path. For a 5-person trusted league this is
-  // appropriate; for a larger league we'd want real auth (JWTs etc).
+  // This used to accept a bare team id as proof of identity — "verify the team
+  // exists" — and team ids are short guessable strings, so anyone on the
+  // internet could send any whitelisted push to every device. The team ids in
+  // the body are now only a claim about which team the (verified) caller acts
+  // as, never the credential itself.
   const COMMISH_ALLOWED_EVENTS = new Set([
     'test',             // diagnostic pushes from AdminView
     'commishModified',  // commish-modified-roster pushes from TransactionsView
@@ -90,43 +105,50 @@ export default async function handler(req, res) {
   const MANAGER_ALLOWED_EVENTS = new Set([
     'freeAgent',        // FA add/drop broadcasts from AddDropPlayerModal
   ]);
+  const token = bearerToken(req);
   const expectedSecret = process.env.CRON_SECRET;
-  const authHeader = req.headers.authorization || '';
-  const providedSecret = authHeader.replace(/^Bearer\s+/i, '');
-  const isCronAuth = expectedSecret && providedSecret === expectedSecret;
+  const isCronAuth = !!expectedSecret && safeEqual(token, expectedSecret);
 
   if (!isCronAuth) {
-    // Try commish auth, then manager auth. Each requires a verified team ID.
-    if (COMMISH_ALLOWED_EVENTS.has(event)) {
-      if (!asCommishOfTeamId) {
-        return res.status(401).json({ error: `unauthorized: '${event}' events require asCommishOfTeamId` });
+    const isCommishEvent = COMMISH_ALLOWED_EVENTS.has(event);
+    const isManagerEvent = MANAGER_ALLOWED_EVENTS.has(event);
+    if (!isCommishEvent && !isManagerEvent) {
+      return res.status(401).json({ error: `unauthorized: event '${event}' requires CRON_SECRET` });
+    }
+    if (!token) {
+      return res.status(401).json({ error: 'unauthorized: sign-in token required' });
+    }
+    let decoded;
+    try {
+      decoded = await getAuth(getApp()).verifyIdToken(token);
+    } catch (err) {
+      console.warn('[push] ID token verification failed:', err?.message || err);
+      return res.status(401).json({ error: 'unauthorized: invalid or expired token' });
+    }
+    if (decoded?.firebase?.sign_in_provider === 'anonymous') {
+      return res.status(403).json({ error: 'forbidden: guests cannot send pushes' });
+    }
+
+    if (isCommishEvent) {
+      if (decoded.commissioner !== true) {
+        return res.status(403).json({ error: 'forbidden: commissioner only' });
       }
-      try {
-        const teamSnap = await db.collection('teams').doc(asCommishOfTeamId).get();
-        if (!teamSnap.exists || teamSnap.data()?.isCommissioner !== true) {
-          return res.status(403).json({ error: 'forbidden: not a commissioner team' });
-        }
-      } catch (err) {
-        console.error('[push] commish auth lookup failed:', err);
-        return res.status(500).json({ error: 'auth lookup failed' });
-      }
-    } else if (MANAGER_ALLOWED_EVENTS.has(event)) {
-      if (!asTeamId) {
+    } else {
+      if (!asTeamId || typeof asTeamId !== 'string') {
         return res.status(401).json({ error: `unauthorized: '${event}' events require asTeamId` });
       }
       try {
-        const teamSnap = await db.collection('teams').doc(asTeamId).get();
-        if (!teamSnap.exists) {
-          return res.status(403).json({ error: 'forbidden: team not found' });
+        const claim = await db.collection('team_claims').doc(asTeamId).get();
+        if (!claim.exists || claim.data()?.uid !== decoded.uid) {
+          return res.status(403).json({ error: 'forbidden: you do not own that team' });
         }
       } catch (err) {
         console.error('[push] manager auth lookup failed:', err);
         return res.status(500).json({ error: 'auth lookup failed' });
       }
-    } else {
-      return res.status(401).json({ error: `unauthorized: event '${event}' requires CRON_SECRET` });
     }
   }
+  void asCommishOfTeamId; // accepted for older clients; no longer a credential
 
   // ── Resolve recipients → list of FCM tokens ──────────────────────────────
   let tokenDocs = [];

@@ -20,7 +20,15 @@ export default async function handler(req, res) {
   let pastResultsUrl = null;
 
   if (directUrl) {
-    pastResultsUrl = directUrl;
+    // Only pgatour.com pages. This used to fetch whatever URL the caller
+    // supplied, which made the endpoint an open server-side fetch relay.
+    let parsed;
+    try { parsed = new URL(String(directUrl)); } catch { parsed = null; }
+    const host = parsed?.hostname.toLowerCase() || '';
+    if (!parsed || parsed.protocol !== 'https:' || !(host === 'pgatour.com' || host.endsWith('.pgatour.com'))) {
+      return res.status(400).json({ error: '?url= must be an https://www.pgatour.com page' });
+    }
+    pastResultsUrl = parsed.toString();
   } else if (pgaTourId && name) {
     pastResultsUrl = `https://www.pgatour.com/tournaments/${resolvedYear}/${nameToSlug(name)}/${pgaTourId}/past-results`;
   } else if (name) {
@@ -38,7 +46,6 @@ export default async function handler(req, res) {
 
     // ── Debug mode ──────────────────────────────────────────────────────────
     if (debug === '1') {
-      const nd = extractNextData(html);
 
       // Search for round leader patterns in the HTML
       const leaderSearchTerms = [

@@ -81,6 +81,12 @@ export const useLeague = (STORAGE_KEYS) => {
     return !(Array.isArray(cached) && cached.length > 0);
   });
   const [isSyncing,           setIsSyncing]           = useState(false);
+  // Firestore writes that failed, keyed by label ('teams', 'transactions', …).
+  // Each holds a closure that repeats the exact write. Local state is updated
+  // optimistically before any write, so without this a rejected write (rules
+  // denial, expired token, offline) left the UI showing a save that never
+  // happened — the worst possible outcome right before a lineup lock.
+  const [saveFailures,        setSaveFailures]        = useState({});
   const [loadErrors,          setLoadErrors]          = useState([]);
 
   // Core loader. Extracted as useCallback so refetch() can call it.
@@ -451,9 +457,39 @@ export const useLeague = (STORAGE_KEYS) => {
   //     (lineup toggles, add/drop, name/pref edits): it applies the patch to
   //     the FRESHEST copy of that team (teamsRef, kept live by the realtime
   //     subscription) and writes only the changed fields of that one doc.
-  //   • teamsApi.setAll (full replace + delete-missing) is reserved for
+  //   • teamsApi.replaceAll (full replace + delete-missing) is reserved for
   //     explicit commissioner bulk operations via updateTeams(next, null,
   //     { bulk: true }).
+
+  // Run a Firestore write; on failure record it (with a retry) for the UI
+  // instead of only logging. A later success for the same label clears it.
+  const lastRegistryWrittenRef = useRef(null);
+
+  const guardedWrite = useCallback(async (label, fn) => {
+    try {
+      await fn();
+      setSaveFailures(f => {
+        if (!(label in f)) return f;
+        const { [label]: _cleared, ...rest } = f;
+        return rest;
+      });
+      return true;
+    } catch (e) {
+      console.error(`[useLeague] ${label} write failed:`, e);
+      setSaveFailures(f => ({
+        ...f,
+        [label]: { message: e?.code || e?.message || 'write failed', retry: () => guardedWrite(label, fn) },
+      }));
+      return false;
+    }
+  }, []);
+
+  const dismissSaveFailures = useCallback(() => setSaveFailures({}), []);
+  const retrySaveFailures = useCallback(async () => {
+    const pending = Object.values(saveFailures);
+    setIsSyncing(true);
+    try { await Promise.all(pending.map(f => f.retry())); } finally { setIsSyncing(false); }
+  }, [saveFailures]);
 
   const registryUpkeep = useCallback(async (resolvedTeams, registryOverrides) => {
     // Keep the durable registry fresh at the team-save chokepoint, so a
@@ -474,7 +510,19 @@ export const useLeague = (STORAGE_KEYS) => {
         }
       }
       setPlayerRegistry(merged);
-      playerRegistryApi.set(merged).catch(() => {});
+      // Skip the write when nothing changed. This runs on EVERY roster and
+      // lineup save by every manager and rewrites the whole shared document,
+      // so most calls were last-writer-wins overwrites carrying no new
+      // information — each one a chance to clobber another manager's merge.
+      if (!deepEqual(lastRegistryWrittenRef.current, merged)) {
+        lastRegistryWrittenRef.current = merged;
+        playerRegistryApi.set(merged).catch((e) => {
+          // Non-fatal (the registry is rebuilt from rosters on the next save),
+          // but no longer invisible. Forget the cached value so it is retried.
+          lastRegistryWrittenRef.current = null;
+          console.warn('[useLeague] player-registry write failed:', e?.code || e?.message || e);
+        });
+      }
     } catch (e) {
       console.warn('[useLeague] registry upkeep skipped:', e);
     }
@@ -494,28 +542,28 @@ export const useLeague = (STORAGE_KEYS) => {
     try { await storage.set(STORAGE_KEYS.TEAMS, resolved); } catch (e) {
       console.error('[useLeague] teams local backup failed:', e);
     }
+    setIsSyncing(true);
     try {
-      setIsSyncing(true);
-      if (options.bulk) {
-        // Explicit commissioner bulk replace — the only path that may delete.
-        await teamsApi.setAll(resolved);
-      } else {
-        const baseByKey = new Map(base.map(t => [t.id || t.name, t]));
-        const changed = resolved.filter(t => {
-          const prev = baseByKey.get(t.id || t.name);
-          return !prev || !deepEqual(prev, t);
-        });
-        if (resolved.length < base.length) {
-          console.warn('[useLeague] updateTeams: team removal detected — deletions are skipped outside bulk mode');
+      await guardedWrite('teams', async () => {
+        if (options.bulk) {
+          // Explicit commissioner bulk replace — the only path that may delete.
+          await teamsApi.replaceAll(resolved);
+        } else {
+          const baseByKey = new Map(base.map(t => [t.id || t.name, t]));
+          const changed = resolved.filter(t => {
+            const prev = baseByKey.get(t.id || t.name);
+            return !prev || !deepEqual(prev, t);
+          });
+          if (resolved.length < base.length) {
+            console.warn('[useLeague] updateTeams: team removal detected — deletions are skipped outside bulk mode');
+          }
+          if (changed.length) await teamsApi.upsertMany(changed);
         }
-        if (changed.length) await teamsApi.upsertMany(changed);
-      }
-    } catch (e) {
-      console.error('[useLeague] teams write failed:', e);
+      });
     } finally {
       setIsSyncing(false);
     }
-  }, [STORAGE_KEYS.TEAMS, registryUpkeep]);
+  }, [STORAGE_KEYS.TEAMS, registryUpkeep, guardedWrite]);
 
   // Single-team edit: patch is an object merged onto the team, or a function
   // of the CURRENT team (freshest copy — teamsRef is kept live by the realtime
@@ -538,38 +586,37 @@ export const useLeague = (STORAGE_KEYS) => {
     try { await storage.set(STORAGE_KEYS.TEAMS, resolved); } catch (e) {
       console.error('[useLeague] teams local backup failed:', e);
     }
+    setIsSyncing(true);
     try {
-      setIsSyncing(true);
-      const removedField = Object.keys(prev).some(k => !(k in updatedTeam));
-      if (removedField) {
-        // set+merge can't delete fields — replace the whole doc instead.
-        await teamsApi.upsertMany([updatedTeam]);
-      } else {
-        const changed = diffFields(prev, updatedTeam);
-        if (Object.keys(changed).length) await teamsApi.update(teamId, changed);
-      }
-    } catch (e) {
-      console.error('[useLeague] team write failed:', e);
+      await guardedWrite('teams', async () => {
+        const removedField = Object.keys(prev).some(k => !(k in updatedTeam));
+        if (removedField) {
+          // set+merge can't delete fields — replace the whole doc instead.
+          await teamsApi.upsertMany([updatedTeam]);
+        } else {
+          const changed = diffFields(prev, updatedTeam);
+          if (Object.keys(changed).length) await teamsApi.update(teamId, changed);
+        }
+      });
     } finally {
       setIsSyncing(false);
     }
-  }, [STORAGE_KEYS.TEAMS, registryUpkeep]);
+  }, [STORAGE_KEYS.TEAMS, registryUpkeep, guardedWrite]);
 
   const updateTournaments = useCallback(async (next) => {
     const resolved = typeof next === 'function' ? next(tournamentsRef.current) : next;
     tournamentsRef.current = resolved; // sync now — see updateTeams
     setTournaments(resolved);
+    setIsSyncing(true);
     try {
-      setIsSyncing(true);
-      await tournamentsApi.setAll(resolved);
-      await storage.set(STORAGE_KEYS.TOURNAMENTS, resolved);
-    } catch (e) {
-      console.error('[useLeague] tournaments write failed:', e);
-      try { await storage.set(STORAGE_KEYS.TOURNAMENTS, resolved); } catch {}
+      const ok = await guardedWrite('tournaments', () => tournamentsApi.setAll(resolved));
+      try { await storage.set(STORAGE_KEYS.TOURNAMENTS, resolved); } catch (e) {
+        if (ok) console.warn('[useLeague] tournaments local backup failed:', e);
+      }
     } finally {
       setIsSyncing(false);
     }
-  }, [STORAGE_KEYS.TOURNAMENTS]);
+  }, [STORAGE_KEYS.TOURNAMENTS, guardedWrite]);
 
   // opts.deleted: transactions (or id/txId strings) the caller explicitly
   // removed. sync() is upsert-only — it never infers deletion from a row's
@@ -579,25 +626,22 @@ export const useLeague = (STORAGE_KEYS) => {
     const resolved = typeof next === 'function' ? next(transactionsRef.current) : next;
     transactionsRef.current = resolved; // sync now — see updateTeams
     setTransactions(resolved);
-    try {
+    await guardedWrite('transactions', async () => {
       if (opts.deleted && opts.deleted.length > 0) {
         await transactionsApi.delete(opts.deleted);
       }
       await transactionsApi.sync(resolved);
-    } catch (e) {
-      console.error('[useLeague] transactions sync failed:', e);
-    }
+    });
     storage.set(STORAGE_KEYS.TRANSACTIONS, resolved).catch(e =>
       console.error('[useLeague] transactions backup failed:', e)
     );
-  }, [STORAGE_KEYS.TRANSACTIONS]);
+  }, [STORAGE_KEYS.TRANSACTIONS, guardedWrite]);
 
   const updateSettings = useCallback(async (next) => {
     const resolved = typeof next === 'function' ? next(settingsRef.current) : next;
     settingsRef.current = resolved; // sync now — see updateTeams
     setSettings(resolved);
-    try {
-      // One batch. This used to loop `await settingsApi.set(key, value)` over
+    // One batch. This used to loop `await settingsApi.set(key, value)` over
       // every key — roughly twenty sequential round trips to flip one
       // checkbox, and because league_settings has a live onSnapshot listener,
       // twenty separate emissions of the whole settings object back into the
@@ -607,13 +651,11 @@ export const useLeague = (STORAGE_KEYS) => {
       // whole object is what restores a settings doc that is missing on the
       // server but present in local state, and dropping that repair to save a
       // few document writes is not a trade worth making a few times a season.
+    await guardedWrite('settings', async () => {
       await settingsApi.setMany(resolved);
-      await storage.set(STORAGE_KEYS.SETTINGS, resolved);
-    } catch (e) {
-      console.error('[useLeague] settings write failed:', e);
-      try { await storage.set(STORAGE_KEYS.SETTINGS, resolved); } catch {}
-    }
-  }, [STORAGE_KEYS.SETTINGS]);
+    });
+    try { await storage.set(STORAGE_KEYS.SETTINGS, resolved); } catch { /* backup only */ }
+  }, [STORAGE_KEYS.SETTINGS, guardedWrite]);
 
   const updateGlobalStats = useCallback(async (next) => {
     const resolved = typeof next === 'function' ? next(statsRef.current) : next;
@@ -666,6 +708,7 @@ export const useLeague = (STORAGE_KEYS) => {
     // state
     teams, tournaments, transactions, settings, globalPlayerStats,
     allPlayers, rankingsLastUpdated, headshots, loading, isSyncing,
+    saveFailures, retrySaveFailures, dismissSaveFailures,
     loadErrors,
     // raw setters (for bulk import)
     setTeams, setTournaments, setTransactions, setSettings,
@@ -734,5 +777,8 @@ export const useWindowStatus = (tournament, settings) => {
     return () => clearInterval(id);
   }, []);
 
+  // `tick` is deliberately a dependency though compute() never reads it: it is
+  // what re-runs the computation once a minute as wall-clock time passes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => compute(), [compute, tick]);
 };

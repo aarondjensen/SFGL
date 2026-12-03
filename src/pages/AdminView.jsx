@@ -135,14 +135,13 @@ const BackBar = ({ label, onBack }) => {
 };
 
 export const AdminView = ({
-  isCommissioner, setIsCommissioner, setActiveTab,
   settings, setSettings,
   teams, updateTeams,
   tournaments, setTournaments,
   transactions, setTransactions,
   allPlayers, setAllPlayers, globalPlayerStats, setGlobalPlayerStats,
-  headshots, setHeadshots,
-  updateRankings, rankingsLastUpdated,
+  setHeadshots,
+  rankingsLastUpdated,
   loggedInUser,
 }) => {
 
@@ -164,7 +163,7 @@ export const AdminView = ({
       }
     });
     return map;
-  }, [teams, transactions]);
+  }, [teams, transactions, tournaments]);
 
   // ── Alert detection ────────────────────────────────────────────────────
   // Each alert maps to a section the commish can jump to. Tier ranking:

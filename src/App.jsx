@@ -93,7 +93,7 @@ const LazyFallback = () => (
 // the "SFGL" wordmark in the exact same spot across the transition, so there's
 // no visible jump when the app moves from auth check → data load.
 const LoadingScreen = () => (
-  <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 24, background: '#111d2e', fontFamily: "'Raleway', system-ui, sans-serif" }}>
+  <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 24, background: colors.pageBg, fontFamily: "'Raleway', system-ui, sans-serif" }}>
     {/* Loading-screen animations live in app-global.css (Wave 1 cleanup) */}
     <div className="sfgl-logo-load" style={{ fontFamily: "'Raleway', system-ui, sans-serif", fontSize: fontSize.xl, fontWeight: 600, letterSpacing: 5, color: white(0.93), userSelect: 'none' }}>SFGL</div>
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -289,10 +289,11 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
   const {
     teams, tournaments, transactions, settings, globalPlayerStats,
     allPlayers, rankingsLastUpdated, headshots, loading, isSyncing,
+    saveFailures, retrySaveFailures, dismissSaveFailures,
     loadErrors, // Wave 7: surfaces Firebase failures to the UI
     setTournaments, setAllPlayers,
     updateTeams, updateTeam, updateTournaments, updateTransactions, updateSettings,
-    updateGlobalStats, updateHeadshots, updateRankings,
+    updateGlobalStats, updateHeadshots,
     refetch, // Wave 7: lets PullToRefresh do a real refetch instead of window.location.reload()
   } = league;
 
@@ -761,7 +762,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
   return (
     <>
     <PullToRefresh onRefresh={refetch}>
-    <div style={{ minHeight: '100vh', color: '#fff', background: '#111d2e', fontFamily: "'Raleway', system-ui, sans-serif", fontVariantNumeric: 'tabular-nums lining-nums' }}>
+    <div style={{ minHeight: '100vh', color: '#fff', background: colors.pageBg, fontFamily: "'Raleway', system-ui, sans-serif", fontVariantNumeric: 'tabular-nums lining-nums' }}>
 
       {/* ── Sticky shell: header + banner + nav ──
           Background tints gold when commish mode is active — a full-header
@@ -769,9 +770,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
       <div ref={headerRef} style={{
         position: 'sticky', top: 0, zIndex: 50,
         paddingTop: 'env(safe-area-inset-top)',
-        background: isCommissioner
-          ? 'rgba(58, 47, 12, 0.97)'
-          : 'rgba(8, 18, 40, 0.97)',
+        background: isCommissioner ? colors.shellBgCommish : colors.shellBg,
         backdropFilter: 'blur(12px)',
         borderBottom: isCommissioner
           ? `1px solid ${gold(0.55)}`
@@ -789,7 +788,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
 
               {/* Current tournament — centered beneath the wordmark; wraps centered for long names */}
               {currentTournament && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: fontSize.md, fontWeight: 400, letterSpacing: 1, color: '#f5c518', fontFamily: "'Raleway', system-ui, sans-serif", lineHeight: 1.3, textAlign: 'center', maxWidth: '100%', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: fontSize.md, fontWeight: 400, letterSpacing: 1, color: colors.textGold, fontFamily: "'Raleway', system-ui, sans-serif", lineHeight: 1.3, textAlign: 'center', maxWidth: '100%', minWidth: 0 }}>
                   <span style={{ flexShrink: 0 }}>⛳</span>
                   <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{currentTournament.name}</span>
                 </div>
@@ -830,7 +829,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
             <button
               onClick={handleLogout}
               style={{
-                flexShrink: 0, padding: '4px 10px', borderRadius: 4,
+                flexShrink: 0, padding: '8px 12px', minHeight: 36, borderRadius: 4,
                 background: white(0.06), border: `1px solid ${white(0.18)}`,
                 color: white(0.75), fontFamily: fonts.sans, fontSize: fontSize.caption,
                 letterSpacing: 0.4, textTransform: 'uppercase', cursor: 'pointer',
@@ -865,7 +864,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
               onClick={retryLoad}
               disabled={retrying}
               style={{
-                flexShrink: 0, padding: '4px 10px', borderRadius: 4,
+                flexShrink: 0, padding: '8px 12px', minHeight: 36, borderRadius: 4,
                 background: amber(0.12), border: `1px solid ${amber(0.4)}`,
                 color: colors.warning, fontFamily: fonts.sans, fontSize: fontSize.caption,
                 letterSpacing: 0.4, textTransform: 'uppercase',
@@ -878,8 +877,54 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
               onClick={() => setStaleDismissed(true)}
               aria-label="Dismiss"
               style={{
-                flexShrink: 0, background: 'none', border: 'none', padding: 2,
+                flexShrink: 0, background: 'none', border: 'none', padding: 11, margin: -9,
                 color: colors.textMuted, cursor: 'pointer',
+                display: 'flex', alignItems: 'center',
+              }}
+            >
+              <X style={{ width: 14, height: 14 }} />
+            </button>
+          </div>
+        )}
+
+        {/* ── Save-failure banner ──
+            Local state is updated optimistically before every Firestore write,
+            so a rejected write (rules denial, expired token, no signal) would
+            otherwise leave the screen claiming a save that never happened.
+            role="alert" because this is the one banner that means "your last
+            action did not stick"; it persists until a retry succeeds or the
+            user dismisses it. */}
+        {Object.keys(saveFailures || {}).length > 0 && (
+          <div
+            role="alert"
+            style={{
+              display: 'flex', alignItems: 'center', gap: 10,
+              maxWidth: 720, margin: '0 auto', padding: '8px 16px 10px',
+              fontFamily: fonts.sans, fontSize: fontSize.base,
+              color: colors.danger,
+            }}
+          >
+            <AlertTriangle style={{ width: 15, height: 15, flexShrink: 0 }} />
+            <span style={{ flex: 1, minWidth: 0, lineHeight: 1.35 }}>
+              Your last change to {Object.keys(saveFailures).join(', ')} didn’t save.
+            </span>
+            <button
+              onClick={retrySaveFailures}
+              style={{
+                flexShrink: 0, padding: '8px 12px', minHeight: 36, borderRadius: 4,
+                background: colors.dangerBg, border: `1px solid ${colors.dangerBorder}`,
+                color: colors.danger, fontFamily: fonts.sans, fontSize: fontSize.caption,
+                letterSpacing: 0.4, textTransform: 'uppercase', cursor: 'pointer',
+              }}
+            >
+              Retry
+            </button>
+            <button
+              onClick={dismissSaveFailures}
+              aria-label="Dismiss save error"
+              style={{
+                flexShrink: 0, background: 'none', border: 'none', padding: 11,
+                margin: -9, color: colors.textMuted, cursor: 'pointer',
                 display: 'flex', alignItems: 'center',
               }}
             >
@@ -1001,9 +1046,6 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
           {activeTab === 'admin' && isCommissioner && (
             <Suspense fallback={<LazyFallback />}>
               <LazyAdminView
-                isCommissioner={isCommissioner}
-                setIsCommissioner={setIsCommissioner}
-                setActiveTab={setActiveTab}
                 settings={settings}
                 setSettings={updateSettings}
                 teams={resolvedTeams}
@@ -1016,9 +1058,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
                 setAllPlayers={setAllPlayers}
                 globalPlayerStats={globalPlayerStats}
                 setGlobalPlayerStats={updateGlobalStats}
-                headshots={safeHeadshots}
                 setHeadshots={updateHeadshots}
-                updateRankings={updateRankings}
                 rankingsLastUpdated={rankingsLastUpdated}
                 loggedInUser={loggedInUser}
               />
@@ -1045,6 +1085,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
           pinned to the true viewport bottom. */}
       <nav
         ref={navRef}
+        aria-label="Main"
         style={{
           position: 'fixed',
           bottom: 0,
@@ -1053,9 +1094,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
           zIndex: 50,
           // Mirrors the sticky header: tints gold while commish mode is active
           // so the top banner and bottom bar read as one framed commish state.
-          background: isCommissioner
-            ? 'rgba(58, 47, 12, 0.97)'
-            : 'rgba(8, 18, 40, 0.97)',
+          background: isCommissioner ? colors.shellBgCommish : colors.shellBg,
           backdropFilter: 'blur(12px)',
           WebkitBackdropFilter: 'blur(12px)',
           borderTop: isCommissioner
@@ -1155,7 +1194,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
                   background: 'transparent',
                   borderRadius: 6,
                   color: isActive
-                    ? (tab.id === 'admin' ? '#f5c518' : white(0.98))
+                    ? (tab.id === 'admin' ? colors.textGold : white(0.98))
                     : white(0.55),
                   cursor: 'pointer',
                   transition: 'color 0.18s',
