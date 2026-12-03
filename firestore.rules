@@ -183,41 +183,24 @@ service cloud.firestore {
     // manager writing a name here can at worst give themselves an error
     // message on rollover day.
     //
-    // NOT here, deliberately: earnings, segmentEarnings, segmentFees, mulligans
-    // and allowance. They are the league's scoring and money, and every writer
-    // of them is a commissioner flow (TournamentResultsPanel, processTournamentData,
-    // AddTransactionModal, mulliganReversal). They used to be listed, which let
+    // NOT here, deliberately: earnings, segmentEarnings, segmentFees,
+    // transactionFees, mulligans and allowance. They are the league's scoring
+    // and money, and a manager has no business writing any of them: every
+    // writer is a commissioner flow (TournamentResultsPanel,
+    // processTournamentData, AddTransactionModal, mulliganReversal), and fees
+    // are derived from the transactions collection rather than read from the
+    // team document (getSeasonFeesForTeam). They used to be listed, which let
     // any manager rewrite their own earnings from the browser console.
-    //
-    // transactionFees stays, because a manager's own add/drop and waiver cancel
-    // legitimately move it (AddDropPlayerModal, RostersView.deleteWaiver). It is
-    // bounded by transactionFeesSane() below, but it is still a client-computed
-    // number a manager can set — the real fix is deriving it from the
-    // transactions collection (api/_rules.js already knows how), after which it
-    // can leave this list too.
     function managerEditableTeamFields() {
       return ['name', 'abbr', 'roster', 'lineup', 'backup', 'notificationPrefs',
-              'email', 'displayName', 'registryOverrides', 'transactionFees',
-              'keepers'];
-    }
-
-    // A fee total is a non-negative number, and a single manager write may not
-    // swing it by more than a plausible handful of transactions.
-    function transactionFeesSane() {
-      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['transactionFees'])
-        || (request.resource.data.transactionFees is number
-            && request.resource.data.transactionFees >= 0
-            && math.abs(request.resource.data.transactionFees
-                        - resource.data.get('transactionFees', 0)) <= 100);
+              'email', 'displayName', 'registryOverrides', 'keepers'];
     }
 
     match /teams/{teamId} {
       allow read:   if signedIn();
       allow create, delete: if isCommish();
       allow update: if isCommish()
-                    || (ownsTeam(teamId)
-                        && onlyChanges(managerEditableTeamFields())
-                        && transactionFeesSane());
+                    || (ownsTeam(teamId) && onlyChanges(managerEditableTeamFields()));
     }
 
     // ── Transactions ────────────────────────────────────────────────────────
@@ -350,11 +333,9 @@ service cloud.firestore {
     // stored field, and rules cannot run it. The draft screen enforces the
     // clock and the commissioner can undo.
     //
-    // KNOWN GAP: these rules do NOT stop a manager writing a pick for a slot
-    // that belongs to another team. They tie the document id to the pick's own
-    // season/overall and require the writer to own the team named on it, but
-    // which team OWNS slot N is the derived board. Closing this needs the board
-    // persisted on draft_state (slot → owning teamId) so a rule can read it.
+    // Slot ownership IS checked now, via draft_state.slotOwners (see
+    // slotBelongsTo). What is still not checked is TURN ORDER — a manager can
+    // pick their own slot early. The commissioner can undo.
     function draftIsRunning(season) {
       return exists(/databases/$(database)/documents/draft_state/$(season))
         && get(/databases/$(database)/documents/draft_state/$(season)).data.get('status', '') == 'drafting';
@@ -364,6 +345,18 @@ service cloud.firestore {
     // to three digits ("001" … "999").
     function pad3(n) {
       return n < 10 ? '00' + string(n) : (n < 100 ? '0' + string(n) : string(n));
+    }
+
+    // Does this team own this overall slot? draft_state.slotOwners is the board
+    // (overall → owning teamId, trades applied) that draftApi.set persists
+    // whenever the order, round counts, trades or status change. A draft_state
+    // written before that existed has no slotOwners; the check then stands
+    // aside rather than freezing a draft already in progress, and starts
+    // enforcing the next time the commissioner saves the board.
+    function slotBelongsTo(season, overall, teamId) {
+      let d = get(/databases/$(database)/documents/draft_state/$(season)).data;
+      return !('slotOwners' in d)
+        || d.slotOwners.get(string(overall), null) == teamId;
     }
 
     match /draft_picks/{pickId} {
@@ -376,7 +369,10 @@ service cloud.firestore {
                         // slot belonging to someone else's draft position.
                         && pickId == string(request.resource.data.get('season', 0))
                                      + '-' + pad3(request.resource.data.get('overall', 0))
-                        && draftIsRunning(string(request.resource.data.get('season', 0))));
+                        && draftIsRunning(string(request.resource.data.get('season', 0)))
+                        && slotBelongsTo(string(request.resource.data.get('season', 0)),
+                                         request.resource.data.get('overall', 0),
+                                         request.resource.data.get('teamId', null)));
       allow update, delete: if isCommish();
     }
 

@@ -76,6 +76,21 @@ await test('CRON_SECRET is never compared with === / !==', () => {
   }
 });
 
+await test('cron auth module: secret and missing-header paths (no Firebase needed)', async () => {
+  const { requireCommissioner, COMMISSIONER_ACTIONS } = await import('../api/_cronAuth.js');
+  process.env.CRON_SECRET = 'test-secret';
+  const never = () => { throw new Error('getApp must not be reached on these paths'); };
+  assert.equal(await requireCommissioner({ headers: { authorization: 'Bearer test-secret' } }, never), null);
+  assert.equal((await requireCommissioner({ headers: {} }, never)).status, 401);
+  // A wrong bearer falls through to ID-token verification, which fails closed.
+  const bad = await requireCommissioner({ headers: { authorization: 'Bearer nope' } }, () => { throw new Error('no app'); });
+  assert.ok(bad && bad.status >= 401, 'a bad token must be refused');
+  for (const a of ['notify-results', 'sync-cron-schedule', 'resync-legacy-tournaments', 'name-audit', 'pgat-stats']) {
+    assert.ok(COMMISSIONER_ACTIONS.has(a), `${a} must stay commissioner-gated`);
+  }
+  assert.ok(!COMMISSIONER_ACTIONS.has('stamp-commissioner'), 'stamp-commissioner stays CRON_SECRET-only');
+});
+
 await test('pga-results refuses a non-pgatour ?url=', async () => {
   const { default: handler } = await import('../api/pga-results.js');
   for (const url of ['https://evil.example/x', 'http://www.pgatour.com/x', 'https://pgatour.com.evil.example/x', 'file:///etc/passwd', 'nonsense']) {
@@ -103,11 +118,17 @@ await test('rules: a manager cannot write earnings, fees-by-segment or mulligans
   const m = rules.match(/function managerEditableTeamFields\(\)\s*\{\s*return \[([^\]]*)\]/);
   assert.ok(m, 'managerEditableTeamFields not found');
   const fields = m[1].match(/'([^']+)'/g).map((s) => s.slice(1, -1));
-  for (const banned of ['earnings', 'segmentEarnings', 'segmentFees', 'mulligans', 'allowance']) {
+  for (const banned of ['earnings', 'segmentEarnings', 'segmentFees', 'transactionFees', 'mulligans', 'allowance']) {
     assert.ok(!fields.includes(banned), `manager may write ${banned}`);
   }
-  assert.ok(fields.includes('transactionFees'), 'transactionFees is still written by managers (add/drop)');
-  assert.match(rules, /transactionFeesSane\(\)/);
+  assert.doesNotMatch(rules, /transactionFeesSane/);
+});
+
+await test('nothing reads team.transactionFees, and managers no longer write it', () => {
+  // The rules can only drop the field if no manager path depends on it.
+  for (const f of ['src/pages/AddDropPlayerModal.jsx', 'src/pages/RostersView.jsx']) {
+    assert.doesNotMatch(read(f), /transactionFees/, `${f} still writes team.transactionFees`);
+  }
 });
 
 await test('rules: a draft pick id is pinned to its own slot, padded like _pickId', () => {
@@ -115,6 +136,17 @@ await test('rules: a draft pick id is pinned to its own slot, padded like _pickI
   assert.match(rules, /pickId == string\(request\.resource\.data\.get\('season', 0\)\)/);
   assert.match(rules, /function pad3\(/);
   assert.match(read('src/api/firebase.js'), /padStart\(3, '0'\)/, 'pad3 mirrors padStart(3) in _pickId');
+});
+
+await test('rules: a draft pick must be for a slot the team owns (slotOwners)', () => {
+  const rules = read('firestore.rules');
+  assert.match(rules, /function slotBelongsTo\(/);
+  assert.match(rules, /slotBelongsTo\(string\(request\.resource\.data\.get\('season'/);
+  const api = read('src/api/firebase.js');
+  assert.match(api, /slotOwners\[String\(p\.overall\)\] = p\.teamId/, 'draftApi.set must persist the board');
+  for (const k of ['orderTeamIds', 'rounds', 'limitedRounds', 'trades', 'status']) {
+    assert.ok(api.includes(`'${k}'`), `draftApi.set should recompute slotOwners when ${k} changes`);
+  }
 });
 
 await test('rules: member writes to shared docs are shape-checked', () => {

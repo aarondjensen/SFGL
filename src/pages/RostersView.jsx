@@ -139,7 +139,7 @@ const ordinal = (n) => {
   return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
 };
 
-const WaiverQueue = ({ team, pendingWaivers, transactions, setTransactions, updateTeams, teams, isOwnTeam, settings, onEdit, headshots = {} }) => {
+const WaiverQueue = ({ team, pendingWaivers, transactions, setTransactions, isOwnTeam, settings, onEdit, headshots = {} }) => {
   const dialog = useDialog();
 
   // NOTE: these handlers read the `transactions` PROP directly rather than a
@@ -166,10 +166,8 @@ const WaiverQueue = ({ team, pendingWaivers, transactions, setTransactions, upda
       return true;
     });
     if (!removedTx) return; // nothing matched
-    const newTeams = teams.map(t => t.id === team.id ? { ...t, transactionFees: (t.transactionFees || 0) - (waiver.fee || 0) } : t);
     // sync() never deletes by absence — pass the removed claim explicitly.
     persistTransactions(newTx, { deleted: [removedTx] });
-    updateTeams(newTeams);
   };
 
   const swapPriority = (fromIdx, toIdx) => {
@@ -1150,7 +1148,7 @@ export const RostersView = ({
         padding: 12,
         // opaque base (#111d2e page bg) layered under the translucent gradient so
         // the roster table scrolls UNDER this card, not THROUGH it, when sticky
-        background: `linear-gradient(135deg, rgba(18,46,82,0.4) 0%, ${white(0.02)} 100%), #111d2e`,
+        background: `linear-gradient(135deg, rgba(18,46,82,0.4) 0%, ${white(0.02)} 100%), ${colors.pageBg}`,
         overflow: 'visible',
         position: 'sticky',
         top: 'var(--sfgl-header-h, 88px)',  // pin flush beneath the sticky app header
@@ -1488,7 +1486,7 @@ export const RostersView = ({
       {isOwnTeam && (
         <WaiverQueue
           team={team} pendingWaivers={pendingWaivers} transactions={transactions}
-          setTransactions={setTransactions} updateTeams={updateTeams} teams={teams}
+          setTransactions={setTransactions}
           isOwnTeam={isOwnTeam} settings={resolvedSettings}
           onEdit={(waiver) => { setEditingWaiverData(waiver); setIsWaiverMode(true); setShowAddDropModal(true); }}
           headshots={headshots}

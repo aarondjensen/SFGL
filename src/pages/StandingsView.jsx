@@ -53,7 +53,7 @@ const PositionBadge = ({ position, isWinner, swingAccent }) => {
     // (which uses a faint white fill with light text). Brighter and more
     // opaque than 2nd-Nth so #1 still reads as the standout position.
     bg     = 'rgba(220,220,225,0.95)';
-    fg     = '#111d2e';   // dark navy text for contrast
+    fg     = colors.pageBg;   // dark navy text for contrast
     border = 'none';
   } else {
     // Neutral muted — no medal coloring for 2nd/3rd

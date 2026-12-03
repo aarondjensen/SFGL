@@ -485,7 +485,7 @@ export const TransactionsView = ({ transactions, tournaments = [], teams, allPla
 
     const newTeams = teams.map(t =>
       t.id === team.id
-        ? { ...t, roster: newRoster, transactionFees: Math.max(0, (t.transactionFees || 0) - (tx.fee || 0)) }
+        ? { ...t, roster: newRoster }
         : t,
     );
 

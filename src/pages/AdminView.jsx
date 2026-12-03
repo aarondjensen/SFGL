@@ -88,7 +88,7 @@ const BackBar = ({ label, onBack }) => {
         // but above panel content so scrolled rows tuck underneath it.
         zIndex: 40,
         // Opaque page-background fill so content scrolling beneath stays hidden.
-        background: '#111d2e',
+        background: colors.pageBg,
         display: 'flex',
         alignItems: 'center',
         gap: 8,

@@ -342,7 +342,6 @@ export const AddDropPlayerModal = ({
     // second one: keep its queue priority, drop the old row, and apply only the
     // FEE DELTA (the original fee was already charged at first submission).
     let baseTransactions = transactions;
-    let teamFeeDelta = submitFee;
     let replacedClaim = null; // the original pending waiver this edit replaces
     if (isEdit) {
       // Remove exactly ONE matching original claim — by id when present, else by
@@ -358,7 +357,6 @@ export const AddDropPlayerModal = ({
         if (match) { replacedClaim = t; return false; }
         return true;
       });
-      teamFeeDelta = submitFee - (editingWaiverData.fee || 0);
       newTx.priority = editingWaiverData.priority ?? newTx.priority;
     }
 
@@ -369,7 +367,10 @@ export const AddDropPlayerModal = ({
         if (selectedPlayerToDrop) newRoster = newRoster.filter(p => p.name !== selectedPlayerToDrop.name);
         if (!newRoster.some(p => p.name === newPlayer.name)) newRoster.push(newPlayer);
       }
-      return { ...t, roster: newRoster, transactionFees: (t.transactionFees || 0) + teamFeeDelta };
+      // No fee bookkeeping on the team doc: fees are derived from the
+      // transaction rows (getSeasonFeesForTeam), and the stored total has
+      // no readers. Writing it was a manager-writable number nobody used.
+      return { ...t, roster: newRoster };
     });
 
     const newTransactions = [newTx, ...baseTransactions];
@@ -681,7 +682,7 @@ export const AddDropPlayerModal = ({
               background: white(0.02), border: `1px solid ${colors.borderSubtle}`, borderRadius: 6,
               fontFamily: fonts.sans, fontSize: fontSize.sm, color: colors.textSecondary,
             }}>
-              <span>Fee: <span style={{ color: '#f5c518' }}>${fee.toLocaleString()}</span> · <span style={{ color: accentColor(isWaiverMode) }}>{isWaiverMode ? 'Waiver (pending)' : 'Immediate'}</span></span>
+              <span>Fee: <span style={{ color: colors.textGold }}>${fee.toLocaleString()}</span> · <span style={{ color: accentColor(isWaiverMode) }}>{isWaiverMode ? 'Waiver (pending)' : 'Immediate'}</span></span>
               <ConfirmBtn compact />
             </div>
           )}
@@ -856,7 +857,7 @@ export const AddDropPlayerModal = ({
             fontFamily: fonts.sans, fontSize: fontSize.caption,
           }}>
             <span style={{ color: colors.textSecondary }}>
-              Fee: <span style={{ color: '#f5c518' }}>${fee.toLocaleString()}</span>
+              Fee: <span style={{ color: colors.textGold }}>${fee.toLocaleString()}</span>
               {' · '}
               <span style={{ color: accentColor(isWaiverMode) }}>{isWaiverMode ? 'Waiver (pending)' : 'Immediate'}</span>
             </span>

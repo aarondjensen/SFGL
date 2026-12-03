@@ -14,6 +14,8 @@ import { getMessaging } from 'firebase-admin/messaging';
 import { getAuth } from 'firebase-admin/auth';
 import { isEventEnabled, dedupeTokenDocs, extractNextData } from './_constants.js';
 import { safeEqual } from './_auth.js';
+import { COMMISSIONER_ACTIONS, requireCommissioner } from './_cronAuth.js';
+import { handleSyncCronSchedule } from './_cronSync.js';
 import { NameSet, namesMatch, auditNames, suggestMatches, SUSPECTED_MISMATCH_SCORE } from './_playerNames.js';
 import {
   SEASON, getETNow, abbreviateName, waiverCutoff, getTournamentLockHourET, getTeeTimeLockMs,
@@ -2485,134 +2487,6 @@ async function handleFieldCheck(res) {
   });
 }
 
-// ── Cron-job.org schedule sync ─────────────────────────────────────────
-// Pushes a schedule change from the commish panel (SeasonSettingsPanel) to the
-// matching cron-job.org job, so the actual ping time tracks the in-app gate.
-// Browser-initiated with no CRON_SECRET, so 'sync-cron-schedule' is exempted in
-// NO_AUTH_ACTIONS (same posture as notify-results / pgat-stats).
-//
-// Payload shapes (from the panel):
-//   weekly:   { jobType: 'waivers' | 'results' | 'lineup-reminder', day, hour, minute }
-//   interval: { jobType: 'lead-watch', minuteInterval }
-// The 'results' job expands to a same-day RETRY WINDOW (every 30 min from
-// the set time to 10pm ET) so a weather-delayed finish still auto-processes.
-//
-// `day` uses JS getDay() convention (0=Sunday .. 6=Saturday) — identical to the
-// cron handler's gate (et.getDay()) AND to cron-job.org's wdays convention, so
-// it maps straight through with no remapping.
-const CRONJOB_API_BASE = 'https://api.cron-job.org';
-const CRON_SYNC_TZ     = 'America/New_York';
-const CRON_JOB_ID_ENV  = {
-  'waivers':         'CRONJOB_WAIVERS_JOB_ID',
-  'results':         'CRONJOB_RESULTS_JOB_ID',
-  'lineup-reminder': 'CRONJOB_LINEUP_REMINDER_JOB_ID',
-  'lead-watch':      'CRONJOB_LEAD_WATCH_JOB_ID',
-  'owgr-rankings':   'CRONJOB_OWGR_JOB_ID',
-  'field-check':     'CRONJOB_FIELD_CHECK_JOB_ID',
-};
-
-async function handleSyncCronSchedule(req, res) {
-  const body    = req.body || {};
-  const jobType = body.jobType;
-  const apiKey  = process.env.CRONJOB_API_KEY;
-
-  if (!apiKey) {
-    return res.status(500).json({
-      error: 'Sync not configured',
-      hint:  'Set CRONJOB_API_KEY in Vercel → Settings → Environment Variables',
-    });
-  }
-
-  const envName = CRON_JOB_ID_ENV[jobType];
-  if (!envName) {
-    return res.status(400).json({
-      error: `Unknown jobType "${jobType}"`,
-      hint:  'Expected waivers, results, lineup-reminder, lead-watch, owgr-rankings, or field-check',
-    });
-  }
-
-  const jobId = process.env[envName];
-  if (!jobId) {
-    return res.status(500).json({
-      error: `Missing job ID for "${jobType}"`,
-      hint:  `Set ${envName} in Vercel env vars`,
-    });
-  }
-
-  // Build the cron-job.org schedule object.
-  let schedule;
-  if (jobType === 'lead-watch') {
-    const n = Number(body.minuteInterval);
-    if (!Number.isInteger(n) || n < 1 || n > 60) {
-      return res.status(400).json({ error: 'Invalid minuteInterval (expected 1-60)' });
-    }
-    const minutes = [];
-    for (let m = 0; m < 60; m += n) minutes.push(m);
-    schedule = {
-      timezone: CRON_SYNC_TZ, expiresAt: 0,
-      hours: [-1], mdays: [-1], minutes, months: [-1], wdays: [-1],
-    };
-  } else {
-    const day    = Number(body.day);
-    const hour   = Number(body.hour);
-    const minute = Number(body.minute);
-    const valid =
-      Number.isInteger(day)    && day    >= 0 && day    <= 6 &&
-      Number.isInteger(hour)   && hour   >= 0 && hour   <= 23 &&
-      Number.isInteger(minute) && minute >= 0 && minute <= 59;
-    if (!valid) {
-      return res.status(400).json({ error: 'Invalid day/hour/minute' });
-    }
-    if (jobType === 'results') {
-      // Results may not be final at the scheduled time (e.g. a weather-delayed
-      // Monday finish), so fire on a RETRY WINDOW: every 30 min from the
-      // configured time through 10pm ET on the same weekday. The handler's
-      // idempotency guard (last_auto_results) still ensures it processes
-      // exactly once — on the first ping where results have actually posted.
-      const endHour = 22;
-      const hours = [];
-      for (let h = hour; h <= Math.max(hour, endHour); h++) hours.push(h);
-      const minutes = [...new Set([minute, (minute + 30) % 60])].sort((a, b) => a - b);
-      schedule = {
-        timezone: CRON_SYNC_TZ, expiresAt: 0,
-        hours, mdays: [-1], minutes, months: [-1], wdays: [day],
-      };
-    } else {
-      schedule = {
-        timezone: CRON_SYNC_TZ, expiresAt: 0,
-        hours: [hour], mdays: [-1], minutes: [minute], months: [-1], wdays: [day],
-      };
-    }
-  }
-
-  // PATCH the job on cron-job.org. Body is a delta — only the schedule changes.
-  let resp;
-  try {
-    resp = await fetch(`${CRONJOB_API_BASE}/jobs/${jobId}`, {
-      method: 'PATCH',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type':  'application/json',
-      },
-      body: JSON.stringify({ job: { schedule } }),
-    });
-  } catch (err) {
-    return res.status(502).json({ error: `Could not reach cron-job.org: ${err.message}` });
-  }
-
-  if (!resp.ok) {
-    const detail = await resp.text().catch(() => '');
-    let hint = '';
-    if      (resp.status === 401) hint = 'cron-job.org rejected the API key — regenerate it in cron-job.org → Settings and update CRONJOB_API_KEY';
-    else if (resp.status === 403) hint = 'API key is IP-restricted in cron-job.org — remove the restriction or allowlist Vercel egress';
-    else if (resp.status === 404) hint = `cron-job.org has no job #${jobId} — check ${envName}`;
-    else if (resp.status === 429) hint = 'cron-job.org daily/rate limit hit — try again shortly';
-    return res.status(502).json({ error: `cron-job.org returned ${resp.status}`, detail: detail.slice(0, 200), hint });
-  }
-
-  return res.json({ status: 'synced', jobType, jobId: String(jobId) });
-}
-
 // ── Action: stamp the commissioner custom claim (one-time bootstrap) ─────────
 // Sets { commissioner: true } on a Firebase Auth user so the locked Firestore
 // rules and the app's commish gate recognize them. Auth-gated by CRON_SECRET
@@ -2647,55 +2521,12 @@ async function handleResyncLegacyTournaments(res) {
   return res.json({ updated: tournaments.length });
 }
 
-// ── Auth ────────────────────────────────────────────────────────────────────
-// Two classes of caller, two credentials:
-//
-//   SCHEDULER actions  — pinged by cron-job.org. Require Bearer CRON_SECRET.
-//   COMMISSIONER actions — invoked from the commish panel in the browser.
-//     Require a Firebase ID token whose `commissioner` custom claim is true
-//     (the same claim the app's own commish gate reads). Bearer CRON_SECRET is
-//     also accepted so curl-based ops/runbooks keep working.
-//
-// These four used to be in a NO_AUTH_ACTIONS set and ran with NO authentication
-// whatsoever. That let anyone on the internet POST to notify-results and email
-// every manager from the league's domain with attacker-supplied content,
-// rewrite the cron-job.org schedules via sync-cron-schedule, force Firestore
-// writes via resync-legacy-tournaments, and burn scrape budget via pgat-stats.
-const COMMISSIONER_ACTIONS = new Set([
-  'notify-results', 'pgat-stats', 'sync-cron-schedule', 'resync-legacy-tournaments',
-  'name-audit',
-]);
-
-// Verify the caller is the commissioner. Returns null when authorized, or an
-// { status, error } object to return to the client. Fails CLOSED on every
-// error path (bad token, expired token, missing claim, verification throw).
-async function requireCommissioner(req) {
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) {
-    return { status: 401, error: 'Missing bearer token' };
-  }
-  const token = header.slice('Bearer '.length).trim();
-
-  // Ops escape hatch: the shared cron secret is equally privileged.
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && safeEqual(token, cronSecret)) return null;
-
-  try {
-    const decoded = await getAuth(getApp()).verifyIdToken(token);
-    if (decoded?.commissioner === true) return null;
-    return { status: 403, error: 'Commissioner access required' };
-  } catch (err) {
-    console.warn('[cron] ID token verification failed:', err?.message || err);
-    return { status: 401, error: 'Invalid or expired token' };
-  }
-}
-
 export default async function handler(req, res) {
   const cronSecret = process.env.CRON_SECRET;
   const action = req.query.action || '';
 
   if (COMMISSIONER_ACTIONS.has(action)) {
-    const denied = await requireCommissioner(req);
+    const denied = await requireCommissioner(req, getApp);
     if (denied) return res.status(denied.status).json({ error: denied.error });
   } else {
     // Fail CLOSED: a protected action with no configured CRON_SECRET must be

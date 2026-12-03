@@ -26,7 +26,7 @@ import { activatable } from '../utils/a11y';
 const isAlternate = (t) => !!t.isAlternate;
 
 // ── Result rendering helpers (merged in from former ResultsView) ─────────────
-const GOLD_BRIGHT = '#f5c518';
+const GOLD_BRIGHT = colors.textGold;
 const GOLD_DIM    = gold(0.35);
 const BLUE_BRIGHT = blueBright(0.95);
 const BLUE_DIM    = blueBright(0.35);

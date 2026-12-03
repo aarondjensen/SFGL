@@ -1318,7 +1318,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
             <button
               role="menuitem"
               onClick={() => { setShowMoreMenu(false); setActiveTab('archive'); }}
-              style={{ ...MORE_MENU_ITEM_STYLE, color: activeTab === 'archive' ? '#f5c518' : MORE_MENU_ITEM_STYLE.color }}
+              style={{ ...MORE_MENU_ITEM_STYLE, color: activeTab === 'archive' ? colors.textGold : MORE_MENU_ITEM_STYLE.color }}
             >
               <Archive style={{ width: 18, height: 18, opacity: 0.85 }} />
               <span>Season archive</span>
@@ -1338,7 +1338,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
                   setIsCommissioner(true);
                   setActiveTab('admin');
                 }}
-                style={{ ...MORE_MENU_ITEM_STYLE, color: activeTab === 'admin' ? '#f5c518' : MORE_MENU_ITEM_STYLE.color }}
+                style={{ ...MORE_MENU_ITEM_STYLE, color: activeTab === 'admin' ? colors.textGold : MORE_MENU_ITEM_STYLE.color }}
               >
                 <Shield style={{ width: 18, height: 18, opacity: 0.85 }} />
                 <span>Admin</span>

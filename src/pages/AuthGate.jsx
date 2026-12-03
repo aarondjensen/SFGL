@@ -11,12 +11,12 @@
 // ============================================================================
 
 import { useState } from 'react';
-import { fonts, fontSize, white } from '../theme.js';
+import { colors, fonts, fontSize, white } from '../theme.js';
 import { signInWithGoogle, signInWithApple, signInAsGuest } from '../api/authApi';
 
 const NAVY_TOP = '#0b1521';
-const NAVY_BOT = '#111d2e';
-const GOLD = '#f5c518';
+const NAVY_BOT = colors.pageBg;
+const GOLD = colors.textGold;
 const WHITE = white(0.93);
 const MUTED = white(0.45);
 const LINE = white(0.12);

@@ -1379,11 +1379,25 @@ export const draftApi = {
   // round counts, the order, one new trade) and should not have to resend the
   // rest of the document to do it.
   async set(season, patch) {
-    await setDoc(
-      doc(db, 'draft_state', String(season)),
-      _withoutUndefined({ season: Number(season), ...patch }),
-      { merge: true },
-    );
+    const ref = doc(db, 'draft_state', String(season));
+    await setDoc(ref, _withoutUndefined({ season: Number(season), ...patch }), { merge: true });
+
+    // Persist who owns each slot, so firestore.rules can check a manager's pick
+    // against it. The board is derived (snake + trades) and rules cannot run
+    // that computation, so without a stored copy a rule can only prove "you own
+    // the team named on this pick", never "this slot is yours".
+    //
+    // Recomputed from the MERGED document whenever anything the board depends
+    // on changed, and written with updateDoc so the map is replaced rather than
+    // deep-merged — stale slots from a longer earlier board must not linger.
+    // This is derived data: nothing in the app reads it back.
+    if (['orderTeamIds', 'rounds', 'limitedRounds', 'trades', 'status'].some((k) => k in patch)) {
+      const { resolveDraftOrder } = await import('../../api/_draft.js');
+      const merged = (await getDoc(ref)).data() || {};
+      const slotOwners = {};
+      resolveDraftOrder(merged).forEach((p) => { slotOwners[String(p.overall)] = p.teamId; });
+      await updateDoc(ref, { slotOwners });
+    }
     return patch;
   },
 
