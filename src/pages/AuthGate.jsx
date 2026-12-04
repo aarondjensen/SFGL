@@ -54,6 +54,9 @@ export default function AuthGate({
 }) {
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState('');
+  // Claiming is effectively permanent (only the commissioner can undo it), so a
+  // tap on a team name asks first instead of claiming immediately.
+  const [pending, setPending] = useState(null);
 
   const run = async (key, fn) => {
     setError('');
@@ -121,7 +124,24 @@ export default function AuthGate({
             <div style={S.tagline}>Which team are you?</div>
             {userLabel ? <div style={S.signedAs}>Signed in as {userLabel}</div> : null}
 
-            {unclaimed.length === 0 ? (
+            {pending ? (
+              <>
+                <div style={S.note}>
+                  Claim <strong style={{ color: WHITE }}>{pending.name}</strong> as your team?
+                  Only the commissioner can reassign it afterwards.
+                </div>
+                <button
+                  style={{ ...S.teamBtn, ...(busy ? S.btnBusy : null) }}
+                  disabled={!!busy}
+                  onClick={() => run(pending.id, () => onClaim(pending.id))}
+                >
+                  {busy === pending.id ? 'Claiming…' : `Yes, I’m ${pending.name}`}
+                </button>
+                <button style={S.signOut} disabled={!!busy} onClick={() => setPending(null)}>
+                  Back
+                </button>
+              </>
+            ) : unclaimed.length === 0 ? (
               <div style={S.note}>
                 Every team has been claimed. If one of these is yours, ask the
                 commissioner to reassign it to you.
@@ -133,17 +153,17 @@ export default function AuthGate({
                     key={t.id}
                     style={{ ...S.teamBtn, ...(busy ? S.btnBusy : null) }}
                     disabled={!!busy}
-                    onClick={() => run(t.id, () => onClaim(t.id))}
+                    onClick={() => setPending(t)}
                   >
-                    {busy === t.id ? 'Claiming…' : t.name}
+                    {t.name}
                   </button>
                 ))}
               </div>
             )}
 
-            <button style={S.signOut} disabled={!!busy} onClick={onSignOut}>
+            {!pending && (<button style={S.signOut} disabled={!!busy} onClick={onSignOut}>
               Sign out
-            </button>
+            </button>)}
           </>
         )}
 

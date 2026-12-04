@@ -23,6 +23,7 @@
 //     just silently fails on browsers where push isn't supported.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { log } from '../utils/log';
 import { getMessaging, getToken, onMessage, isSupported, deleteToken } from 'firebase/messaging';
 import { doc, setDoc, deleteDoc, getDocs, query, where, collection, serverTimestamp } from 'firebase/firestore';
 import { app } from './_init.js';
@@ -140,7 +141,7 @@ const withTimeout = (promise, ms, label) => {
 // (Requires the iOS Push Notifications + Background Modes capabilities and an
 // APNs key uploaded to Firebase — same native setup as the MNQ build.)
 const nativeSubscribe = async (teamId) => {
-  console.log('[push] native subscribe START — teamId:', teamId, 'platform:', Capacitor.getPlatform());
+  log('[push] native subscribe START — teamId:', teamId, 'platform:', Capacitor.getPlatform());
   if (!teamId) { console.warn('[push] no teamId'); return { ok: false, reason: 'no_team' }; }
 
   let FirebaseMessaging;
@@ -198,7 +199,7 @@ const nativeSubscribe = async (teamId) => {
   }
 
   try { localStorage.setItem('sfgl.pushToken', token); } catch {}
-  console.log('[push] native subscribe COMPLETE');
+  log('[push] native subscribe COMPLETE');
   return { ok: true, token };
 };
 
@@ -224,28 +225,28 @@ const nativeUnsubscribe = async () => {
 
 export const requestPermissionAndSubscribe = async (teamId) => {
   if (Capacitor.isNativePlatform()) return nativeSubscribe(teamId);
-  console.log('[push] subscribe START — teamId:', teamId, 'ua:', navigator.userAgent);
+  log('[push] subscribe START — teamId:', teamId, 'ua:', navigator.userAgent);
   if (!teamId) { console.warn('[push] no teamId'); return { ok: false, reason: 'no_team' }; }
   if (!VAPID_KEY) {
     console.error('[push] VITE_FIREBASE_VAPID_KEY not set — set it in Vercel env vars');
     return { ok: false, reason: 'no_vapid' };
   }
 
-  console.log('[push] step 1: getMessagingInstance');
+  log('[push] step 1: getMessagingInstance');
   const messaging = await getMessagingInstance();
   if (!messaging) {
     console.warn('[push] getMessagingInstance returned null — push unsupported');
     return { ok: false, reason: 'unsupported' };
   }
-  console.log('[push] step 1 OK');
+  log('[push] step 1 OK');
 
   // Ask the browser for permission. On iOS PWA this only works if added to
   // home screen — Safari in regular browsing mode won't prompt.
-  console.log('[push] step 2: Notification.requestPermission()');
+  log('[push] step 2: Notification.requestPermission()');
   let permission;
   try {
     permission = await Notification.requestPermission();
-    console.log('[push] step 2 result:', permission);
+    log('[push] step 2 result:', permission);
   } catch (err) {
     console.error('[push] permission request failed:', err);
     return { ok: false, reason: 'denied' };
@@ -258,7 +259,7 @@ export const requestPermissionAndSubscribe = async (teamId) => {
   // Register the service worker if not already. Firebase Messaging looks for
   // /firebase-messaging-sw.js at the site root by default. We pass an explicit
   // registration so the SW is available before getToken runs.
-  console.log('[push] step 3: register service worker');
+  log('[push] step 3: register service worker');
   let swRegistration;
   try {
     // Shared registration (api/swRegistration.js) — carries the Firebase
@@ -267,7 +268,7 @@ export const requestPermissionAndSubscribe = async (teamId) => {
     // config-less SW that can't route background messages.
     swRegistration = await registerMessagingSW();
     if (!swRegistration) throw new Error('service worker unavailable');
-    console.log('[push] step 3 register OK; states — installing:', !!swRegistration.installing,
+    log('[push] step 3 register OK; states — installing:', !!swRegistration.installing,
       'waiting:', !!swRegistration.waiting, 'active:', !!swRegistration.active);
     // Wait until the SW is fully active. getToken can race the registration.
     // 10-second timeout so we don't hang silently if activation never fires
@@ -277,7 +278,7 @@ export const requestPermissionAndSubscribe = async (teamId) => {
         new Promise(resolve => {
           const sw = swRegistration.installing || swRegistration.waiting;
           sw.addEventListener('statechange', () => {
-            console.log('[push] sw statechange:', sw.state);
+            log('[push] sw statechange:', sw.state);
             if (sw.state === 'activated') resolve('activated');
           });
         }),
@@ -291,7 +292,7 @@ export const requestPermissionAndSubscribe = async (teamId) => {
         // a true hang.
       }
     }
-    console.log('[push] step 3 OK; active SW:', !!swRegistration.active);
+    log('[push] step 3 OK; active SW:', !!swRegistration.active);
   } catch (err) {
     console.error('[push] service worker registration failed:', err);
     return { ok: false, reason: 'sw_failed' };
@@ -300,7 +301,7 @@ export const requestPermissionAndSubscribe = async (teamId) => {
   // Request the FCM token. This is a long opaque string that uniquely
   // identifies this device for this Firebase project. 15-second timeout
   // because FCM can hang indefinitely on flaky networks or VAPID misconfigs.
-  console.log('[push] step 4: getToken');
+  log('[push] step 4: getToken');
   let token;
   try {
     const tokenResult = await withTimeout(
@@ -316,7 +317,7 @@ export const requestPermissionAndSubscribe = async (teamId) => {
       return { ok: false, reason: 'token_failed' };
     }
     token = tokenResult;
-    console.log('[push] step 4 OK; token length:', token?.length);
+    log('[push] step 4 OK; token length:', token?.length);
   } catch (err) {
     console.error('[push] getToken failed:', err);
     return { ok: false, reason: 'token_failed' };
@@ -352,7 +353,7 @@ export const requestPermissionAndSubscribe = async (teamId) => {
 
   // Store in Firestore. Doc ID = token (so re-subscribing from the same
   // device naturally overwrites, no duplicate-prevention logic needed).
-  console.log('[push] step 5: Firestore write');
+  log('[push] step 5: Firestore write');
   try {
     const _did = getDeviceId();
     await setDoc(doc(db, 'pushTokens', token), {
@@ -363,7 +364,7 @@ export const requestPermissionAndSubscribe = async (teamId) => {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     }, { merge: true });
-    console.log('[push] step 5 OK');
+    log('[push] step 5 OK');
   } catch (err) {
     console.error('[push] failed to save token:', err);
     return { ok: false, reason: 'save_failed' };
@@ -372,7 +373,7 @@ export const requestPermissionAndSubscribe = async (teamId) => {
   // Cache locally so we know we're subscribed without another Firestore read.
   try { localStorage.setItem('sfgl.pushToken', token); } catch {}
 
-  console.log('[push] subscribe COMPLETE');
+  log('[push] subscribe COMPLETE');
   return { ok: true, token };
 };
 
@@ -581,7 +582,7 @@ const bindForegroundHandler = async () => {
   const messaging = await getMessagingInstance();
   if (!messaging) return;
   onMessage(messaging, (payload) => {
-    console.log('[push] foreground message:', payload);
+    log('[push] foreground message:', payload);
     // Display via Notification API directly. The service worker would handle
     // this if the app were closed, but in foreground we need to render
     // the notification ourselves.

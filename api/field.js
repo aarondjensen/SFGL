@@ -13,6 +13,7 @@ const HEADERS = {
 
 import { extractNextData, nameToSlug, GOLF_DATA_URL } from './_constants.js';
 import { safeEqual } from './_auth.js';
+import { SEASON } from './_league.js';
 import { NameMap, NameSet, resolveAlias } from './_playerNames.js';
 import { applyCors } from './_cors.js';
 
@@ -1191,14 +1192,17 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   const isDebug = req.query.debug === '1';
-  const year = new Date().getFullYear().toString();
+  const year = String(SEASON);
   const errors = [];
 
   // ?debug=1&probe=<url> — see probeUrl. Answered before any of the normal
   // work, since the whole point is to test one URL cheaply.
   // The probes make outbound fetches on the caller's behalf, so they are an
   // operator tool, not a public one: CRON_SECRET required, and never cached.
-  const wantsProbe = isDebug && (req.query.probe || req.query.probeEg);
+  // Any ?debug=1 request is an operator tool now, not just the probes: it is
+  // public, uncached-key-able (every distinct query string is a CDN miss that
+  // runs the full scrape) and dumps internals.
+  const wantsProbe = isDebug;
   if (wantsProbe) {
     res.setHeader('Cache-Control', 'no-store');
     const secret = process.env.CRON_SECRET;

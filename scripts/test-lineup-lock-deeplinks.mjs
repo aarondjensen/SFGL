@@ -120,9 +120,8 @@ t('tab writer compares only the tab part, so it cannot erase a deep link', () =>
 
 t('team and event deep links are wired through to the views', () => {
   assert.ok(/replaceHash\(`#rosters\/\$\{encodeURIComponent\(selectedTeam\)\}`\)/.test(app));
-  assert.ok(/preferTeamId=\{parseHash\(\)\.param\}/.test(app));
+  assert.ok(/useState\(\(\) => getTeamFromHash\(\)\)/.test(app), 'hash seeds the selected team');
   assert.ok(/focusTournament=\{tournamentFocus\}/.test(app));
-  assert.ok(/preferTeamId = ''/.test(read('src/pages/RostersView.jsx')));
   assert.ok(/data-tournament=\{t\.name\}/.test(read('src/pages/TournamentsView.jsx')));
 });
 

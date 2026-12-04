@@ -123,7 +123,11 @@ this codebase actually has.
 ## Do not
 
 - Add a cache-buster to `/api/field`. It is CDN-cached on purpose.
+- Build a manager's team edit from a closure array (`updateTeams(teams.map(...))`).
+  Pass a function — `updateTeams(prev => prev.map(...))` — or use `updateTeam`, so
+  it resolves against the freshest teams. `scripts/test-write-safety.mjs` guards it.
 - Use `teamsApi.setAll` for ordinary edits — it persists the caller's whole
   in-memory array and reverts other managers' concurrent changes.
-- Deploy `firestore.rules` without reading its header. It is a reconstruction
-  of the intended model, not an export of what is live.
+- Deploy `firestore.rules` without reading its header. It is the intended
+  model, not a verified export of what is live — diff the console first.
+  (`firebase.json` exists so `firebase deploy --only firestore:rules` works.)

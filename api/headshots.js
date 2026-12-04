@@ -10,6 +10,8 @@
 
 import { extractNextData, GOLF_DATA_URL } from './_constants.js';
 import { nameKey } from './_playerNames.js';
+import { SEASON } from './_league.js';
+import { HEADSHOT_OVERRIDES } from './_headshotOverrides.js';
 import { applyCors } from './_cors.js';
 
 const HEADERS = {
@@ -88,15 +90,11 @@ async function getBackfillEventIds(season) {
 // spaced. Verify each ID against the ESPN profile URL:
 //   https://www.espn.com/golf/player/_/id/{ID}/{name-slug}
 //
-// ⚠ A near-duplicate of this map lives in src/utils/headshotUtils.js, which
-// applies at RENDER time and therefore wins even over what this endpoint
-// returns. api/ and src/ are separate deploy targets and can't share a module
-// (same constraint as NAME_ALIASES / normalizeNordic). Keep the two in sync:
-// this one fixes the DATA (its result is persisted to /players/{name}.espn_id),
-// the client one is the last-resort display guarantee.
-const MANUAL_OVERRIDES = {
-  'alex fitzpatrick': '4364865', // verified at .../id/4364865/alex-fitzpatrick
-};
+// The map itself lives in ./_headshotOverrides.js (shared with the browser's
+// render-time fallback). Keys here are normalized so lookups go through nameKey.
+const MANUAL_OVERRIDES = Object.fromEntries(
+  Object.entries(HEADSHOT_OVERRIDES).map(([name, id]) => [nameKey(name), id]),
+);
 
 export default async function handler(req, res) {
   applyCors(req, res);
@@ -124,7 +122,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const season = new Date().getUTCFullYear();
+    const season = SEASON;
 
     // Resolve a batch of names against an index. Manual overrides win outright
     // (verified IDs that bypass the strict matcher to avoid brother/relative

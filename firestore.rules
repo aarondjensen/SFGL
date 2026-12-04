@@ -3,9 +3,11 @@ rules_version = '2';
 // ============================================================================
 // SFGL Firestore security rules
 //
-// DEPLOYED. This file is the source of truth for what is live; keep the two in
-// step. There is no firebase.json here, so publishing is a manual paste into
-// Firebase console → Firestore → Rules. Edit here first, then paste.
+// This file is the intended source of truth, but nothing proves the live rules
+// match it: before relying on any claim below, open Firebase console →
+// Firestore → Rules and diff. Publishing: `firebase deploy --only
+// firestore:rules` (see firebase.json), or paste into the console. Edit here
+// first, run the Rules Playground checks below, then publish.
 //
 // What this replaced, and why it mattered:
 //
@@ -138,7 +140,7 @@ service cloud.firestore {
     }
 
     // ── Team claims — the ownership record ──────────────────────────────────
-    // Read is open to any member: App.jsx subscribes to the whole collection
+    // Read is open to any MEMBER: App.jsx subscribes to the whole collection
     // and scans it to find which team the signed-in uid owns (teamIdForUid).
     //
     // A manager may claim a team nobody owns, and may only set it to THEIR OWN
@@ -146,10 +148,20 @@ service cloud.firestore {
     // is a commissioner action. That mirrors claimTeam(), which refuses when a
     // different uid already holds the team, and puts the same rule
     // server-side where calling Firestore directly cannot bypass it.
+    // KNOWN ISSUE (needs a decision, see the audit): these documents carry
+    // managers' email addresses (claimTeam / setNotifyEmail) and read is
+    // signedIn(), which includes anonymous guests. Gating read on isMember()
+    // closes it but needs scripts/test-guest-mode.mjs updated to allow that one
+    // exception; the app already skips this subscription for guests.
+    //
+    // Creating a claim requires the team to exist, so a member cannot mint
+    // claim documents for ids that are not teams.
     match /team_claims/{teamId} {
       allow read: if signedIn();
       allow create: if isCommish()
-                    || (isMember() && request.resource.data.get('uid', null) == request.auth.uid);
+                    || (isMember()
+                        && request.resource.data.get('uid', null) == request.auth.uid
+                        && exists(/databases/$(database)/documents/teams/$(teamId)));
       allow update: if isCommish()
                     || (isMember()
                         && request.resource.data.get('uid', null) == request.auth.uid

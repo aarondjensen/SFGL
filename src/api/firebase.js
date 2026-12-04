@@ -27,6 +27,7 @@
  * ============================================================================
  */
 
+import { deepEqual } from '../utils/deepEqual';
 import {
   collection,
   doc,
@@ -1023,10 +1024,22 @@ export const tournamentsApi = {
     const remoteIds = new Set(snap.docs.map(d => d.id));
     const localIds = new Set(tournaments.map(t => t.name || t.id));
 
+    // Write ONLY the tournaments that differ from what is stored. This used to
+    // rewrite every document, results included, from the caller's in-memory
+    // copy — so a commissioner editing one date while the cron was writing
+    // results would overwrite those results with a stale snapshot. Skipping
+    // unchanged docs shrinks that window from "the whole schedule" to the one
+    // tournament actually being edited.
+    const remoteById = new Map(snap.docs.map(d => [d.id, d.data()]));
+    const stripId = ({ _id, ...rest }) => rest;
+    const changed = tournaments.filter(t => {
+      const prev = remoteById.get(t.name || t.id);
+      return !prev || !deepEqual(stripId(prev), stripId(t));
+    });
     const BATCH_SIZE = 499;
-    for (let i = 0; i < tournaments.length; i += BATCH_SIZE) {
+    for (let i = 0; i < changed.length; i += BATCH_SIZE) {
       const batch = writeBatch(db);
-      tournaments.slice(i, i + BATCH_SIZE).forEach(t => {
+      changed.slice(i, i + BATCH_SIZE).forEach(t => {
         const id = t.name || t.id;
         batch.set(doc(db, 'tournaments', id), { ...t });
       });
@@ -1197,11 +1210,17 @@ export const transactionsApi = {
       }
     }
 
-    // Individual updates (changed fields only, preserving ids)
+    // Individual updates (changed fields only, preserving ids). Every update is
+    // attempted, but a failure is REPORTED: this used to log and carry on, so
+    // guardedWrite saw success and the "didn't save" banner never appeared for a
+    // rejected edit (rules denial, expired token).
+    const failures = [];
     for (const u of toUpdate) {
-      await updateDoc(doc(db, 'transactions', u.id), u.changes).catch(e =>
-        console.error('[transactionsApi.sync] update error:', e)
-      );
+      try { await updateDoc(doc(db, 'transactions', u.id), u.changes); }
+      catch (e) { console.error('[transactionsApi.sync] update error:', e); failures.push(e); }
+    }
+    if (failures.length) {
+      throw failures[0] instanceof Error ? failures[0] : new Error('transaction update failed');
     }
 
     return localTransactions;

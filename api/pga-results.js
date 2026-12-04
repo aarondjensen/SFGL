@@ -8,6 +8,8 @@
 
 import { extractNextData, nameToSlug } from './_constants.js';
 import { namesMatch } from './_playerNames.js';
+import { SEASON } from './_league.js';
+
 import { applyCors } from './_cors.js';
 
 export default async function handler(req, res) {
@@ -15,7 +17,9 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   const { url: directUrl, pgaTourId, name, year, debug } = req.query;
-  const resolvedYear = year || new Date().getFullYear().toString();
+  // SEASON, not the wall clock: on Jan 1 the clock moves a year before the
+  // league does (SEASON moves last — see CLAUDE.md).
+  const resolvedYear = year || String(SEASON);
 
   let pastResultsUrl = null;
 

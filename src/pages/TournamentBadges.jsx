@@ -1,7 +1,7 @@
 // pages/TournamentBadges.jsx
 // Shared S/M (Signature/Major) badge component used across ResultsView and TournamentsView.
 // Replaces ~5 sites of inlined identical JSX.
-
+import { fontSize } from '../theme.js';
 
 const baseStyle = {
   width: 20, height: 20,
@@ -9,7 +9,7 @@ const baseStyle = {
   display: 'inline-flex',
   alignItems: 'center', justifyContent: 'center',
   padding: 0, lineHeight: 1,
-  fontSize: 9,
+  fontSize: fontSize.xs,
   letterSpacing: 0,
 };
 

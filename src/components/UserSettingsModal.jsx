@@ -105,7 +105,7 @@ export const UserSettingsModal = ({
     // Optimistic update: write new prefs map to local state immediately
     // via updateTeams. Realtime subscription will reconcile if needed.
     const newPrefs = { ...(userTeam.notificationPrefs || {}), [eventKey]: newValue };
-    const newTeams = teams.map(t =>
+    const newTeams = (prev) => prev.map(t =>
       t.id === userTeam.id ? { ...t, notificationPrefs: newPrefs } : t
     );
 

@@ -224,7 +224,10 @@ export async function refreshToken() {
 
 // ── Team claims ──────────────────────────────────────────────────────────────
 // Realtime map of teamId → { uid, claimedAt, notifyEmail }.
-export function subscribeClaims(cb) {
+// `onError` matters: the app holds its splash screen until the first claims
+// snapshot arrives, so a listener that dies (offline first launch, permission
+// denied) with only a console line used to leave the user on "Loading" forever.
+export function subscribeClaims(cb, onError) {
   return onSnapshot(
     collection(db, CLAIMS),
     (snap) => {
@@ -232,7 +235,10 @@ export function subscribeClaims(cb) {
       snap.forEach((d) => { map[d.id] = d.data(); });
       cb(map);
     },
-    (e) => console.error('[authApi] subscribeClaims:', e),
+    (e) => {
+      console.error('[authApi] subscribeClaims:', e);
+      if (typeof onError === 'function') onError(e);
+    },
   );
 }
 

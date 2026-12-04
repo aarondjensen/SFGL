@@ -334,3 +334,35 @@ says so and offers a way back to a real sign-in.
   one.
 - `VITE_*` values are inlined into the browser bundle and are public by design.
   Firestore rules and App Check are what protect the data.
+
+
+---
+
+## Operations
+
+**Scheduler health.** `/api/cron` is pinged by cron-job.org, which lives outside
+this repo. Every scheduler action (`waivers`, `process-results`, `owgr-rankings`,
+`lineup-reminder`, `lead-watch`, `field-check`) stamps `sfgl_data/cron_status`
+with when it last ran and how it ended. **Commish → Data Sync → Scheduler
+status** shows it. "never run" or a stale timestamp means the schedule is dead.
+Also turn on failure e-mails in cron-job.org itself.
+
+**Waiver runs are single-flight.** `waivers` takes a short lock
+(`sfgl_data/waiver_run_lock`), so an overlapping retry returns `in_progress`
+instead of double-sending e-mails and pushes.
+
+**Backups (not automated here).** The in-app `sfgl_data` copies are not an
+independent backup. Schedule a Firestore export, e.g.:
+
+```bash
+gcloud firestore export gs://<bucket>/sfgl-$(date +%F) --project <project-id>
+```
+
+**Deploy gate.** CI runs in parallel with Vercel's production deploy and does
+not block it, and the native apps live-load the site. To get a real gate: in
+Vercel, enable preview deployments for branches and set the GitHub check `CI`
+as required before merging; keep a rollback in mind (Vercel → Deployments →
+Promote a previous build).
+
+**Rules.** `firebase.json` points at `firestore.rules`; publish with
+`firebase deploy --only firestore:rules` after diffing the console copy.

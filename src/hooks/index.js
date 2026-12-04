@@ -1,3 +1,4 @@
+import { log } from '../utils/log';
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { storage } from '../api';
 // Firebase API surface, imported statically and on purpose.
@@ -111,7 +112,7 @@ export const useLeague = (STORAGE_KEYS) => {
   const loadFromFirebase = useCallback(async (isRefetch = false) => {
     const errors = [];
     try {
-      console.log(`[useLeague] ${isRefetch ? 'Refetching' : 'Loading'} from Firebase...`);
+      log(`[useLeague] ${isRefetch ? 'Refetching' : 'Loading'} from Firebase...`);
 
       // ── Tier 1: first-paint-critical collections + registry, in parallel ──
       // Each call has .catch that logs and returns null. If a call hangs we
@@ -164,11 +165,11 @@ export const useLeague = (STORAGE_KEYS) => {
       if (firebaseTeams?.length > 0) {
         resolvedTeams = firebaseTeams;
         setTeams(firebaseTeams);
-        console.log(`✓ Loaded ${firebaseTeams.length} teams from Firebase`);
+        log(`✓ Loaded ${firebaseTeams.length} teams from Firebase`);
       } else if (sfglFallback[STORAGE_KEYS.TEAMS]?.length > 0) {
         resolvedTeams = sfglFallback[STORAGE_KEYS.TEAMS];
         setTeams(resolvedTeams);
-        console.log(`✓ Loaded ${resolvedTeams.length} teams from sfgl_data`);
+        log(`✓ Loaded ${resolvedTeams.length} teams from sfgl_data`);
       } else {
         const localTeams = await storage.get(STORAGE_KEYS.TEAMS, null);
         if (localTeams && !isRefetch) { resolvedTeams = localTeams; setTeams(localTeams); }
@@ -178,11 +179,11 @@ export const useLeague = (STORAGE_KEYS) => {
       if (firebaseTournaments?.length > 0) {
         resolvedTournaments = firebaseTournaments;
         setTournaments(firebaseTournaments);
-        console.log(`✓ Loaded ${firebaseTournaments.length} tournaments from Firebase`);
+        log(`✓ Loaded ${firebaseTournaments.length} tournaments from Firebase`);
       } else if (sfglFallback[STORAGE_KEYS.TOURNAMENTS]?.length > 0) {
         resolvedTournaments = sfglFallback[STORAGE_KEYS.TOURNAMENTS];
         setTournaments(resolvedTournaments);
-        console.log(`✓ Loaded ${resolvedTournaments.length} tournaments from sfgl_data`);
+        log(`✓ Loaded ${resolvedTournaments.length} tournaments from sfgl_data`);
       } else {
         const localTournaments = await storage.get(STORAGE_KEYS.TOURNAMENTS, null);
         if (localTournaments && !isRefetch) { resolvedTournaments = localTournaments; setTournaments(localTournaments); }
@@ -190,10 +191,10 @@ export const useLeague = (STORAGE_KEYS) => {
 
       if (firebaseTransactions?.length > 0) {
         setTransactions(firebaseTransactions);
-        console.log(`✓ Loaded ${firebaseTransactions.length} transactions from Firebase`);
+        log(`✓ Loaded ${firebaseTransactions.length} transactions from Firebase`);
       } else if (sfglFallback[STORAGE_KEYS.TRANSACTIONS]?.length > 0) {
         setTransactions(sfglFallback[STORAGE_KEYS.TRANSACTIONS]);
-        console.log(`✓ Loaded ${sfglFallback[STORAGE_KEYS.TRANSACTIONS].length} transactions from sfgl_data`);
+        log(`✓ Loaded ${sfglFallback[STORAGE_KEYS.TRANSACTIONS].length} transactions from sfgl_data`);
       } else {
         const localTransactions = await storage.get(STORAGE_KEYS.TRANSACTIONS, null);
         if (localTransactions && !isRefetch) setTransactions(localTransactions);
@@ -201,10 +202,10 @@ export const useLeague = (STORAGE_KEYS) => {
 
       if (firebaseSettings && Object.keys(firebaseSettings).length > 0) {
         setSettings(firebaseSettings);
-        console.log(`✓ Loaded settings from Firebase`);
+        log(`✓ Loaded settings from Firebase`);
       } else if (sfglFallback[STORAGE_KEYS.SETTINGS] && Object.keys(sfglFallback[STORAGE_KEYS.SETTINGS]).length > 0) {
         setSettings(sfglFallback[STORAGE_KEYS.SETTINGS]);
-        console.log(`✓ Loaded settings from sfgl_data`);
+        log(`✓ Loaded settings from sfgl_data`);
       } else {
         const localSettings = await storage.get(STORAGE_KEYS.SETTINGS, null);
         if (localSettings && !isRefetch) setSettings(localSettings);
@@ -229,7 +230,7 @@ export const useLeague = (STORAGE_KEYS) => {
       setLoadErrors(errors);
 
       if (errors.length === 0) {
-        console.log('[useLeague] ✓ Tier-1 data loaded successfully');
+        log('[useLeague] ✓ Tier-1 data loaded successfully');
       } else {
         console.warn(`[useLeague] ⚠ Failed to load from Firebase: ${errors.join(', ')} (used local fallback)`);
       }
@@ -255,7 +256,7 @@ export const useLeague = (STORAGE_KEYS) => {
 
           if (firebaseStats && Object.keys(firebaseStats).length > 0) {
             setGlobalPlayerStats(firebaseStats);
-            console.log(`✓ Loaded ${Object.keys(firebaseStats).length} player stats from Firebase`);
+            log(`✓ Loaded ${Object.keys(firebaseStats).length} player stats from Firebase`);
           } else if (sfglFallback[STORAGE_KEYS.GLOBAL_PLAYER_STATS] && Object.keys(sfglFallback[STORAGE_KEYS.GLOBAL_PLAYER_STATS]).length > 0) {
             setGlobalPlayerStats(sfglFallback[STORAGE_KEYS.GLOBAL_PLAYER_STATS]);
           }
@@ -294,17 +295,17 @@ export const useLeague = (STORAGE_KEYS) => {
               });
               return next;
             });
-            console.log(`✓ Merged ${Object.keys(firebaseHeadshots).length} headshots from Firebase`);
+            log(`✓ Merged ${Object.keys(firebaseHeadshots).length} headshots from Firebase`);
           }
 
           if (firebaseRankings?.length > 0) {
             setAllPlayers(firebaseRankings);
             const lastUpdated = await playerRankingsApi.getLastUpdated().catch(() => null);
             setRankingsLastUpdated(lastUpdated);
-            console.log(`✓ Loaded ${firebaseRankings.length} players from Firebase`);
+            log(`✓ Loaded ${firebaseRankings.length} players from Firebase`);
           }
 
-          console.log('[useLeague] ✓ Tier-2 background load complete');
+          log('[useLeague] ✓ Tier-2 background load complete');
         } catch (e) {
           console.warn('[useLeague] tier-2 background load skipped:', e);
         }
@@ -406,7 +407,7 @@ export const useLeague = (STORAGE_KEYS) => {
           if (next && typeof next === 'object' && Object.keys(next).length > 0) { setSettings(next); clearLoadError('settings'); }
         }));
 
-        console.log('[useLeague] ✓ Real-time subscriptions active');
+        log('[useLeague] ✓ Real-time subscriptions active');
       } catch (e) {
         console.error('[useLeague] subscription setup failed:', e);
         // The Tier-1 load above may have painted from this device's Firestore
@@ -689,7 +690,7 @@ export const useLeague = (STORAGE_KEYS) => {
     setRankingsLastUpdated(timestamp);
     try {
       await playerRankingsApi.updateAll(players);
-      console.log(`Saved ${players.length} players to Firebase`);
+      log(`Saved ${players.length} players to Firebase`);
       const payload = { players, lastUpdated: timestamp };
       await storage.set(STORAGE_KEYS.PLAYER_RANKINGS, payload);
     } catch (e) {
@@ -697,7 +698,7 @@ export const useLeague = (STORAGE_KEYS) => {
       try {
         const payload = { players, lastUpdated: timestamp };
         await storage.set(STORAGE_KEYS.PLAYER_RANKINGS, payload);
-        console.log('Saved to localStorage as fallback');
+        log('Saved to localStorage as fallback');
       } catch (localErr) {
         console.error('localStorage save also failed:', localErr);
       }

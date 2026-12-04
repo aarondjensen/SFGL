@@ -360,7 +360,7 @@ export const AddDropPlayerModal = ({
       newTx.priority = editingWaiverData.priority ?? newTx.priority;
     }
 
-    const updatedTeams = teams.map(t => {
+    const updatedTeams = (prev) => prev.map(t => {
       if (t.id !== team.id) return t;
       let newRoster = [...t.roster];
       if (!treatAsWaiver) {
@@ -653,7 +653,7 @@ export const AddDropPlayerModal = ({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                       {inPendingDrop && (
                         <span style={{
-                          fontFamily: fonts.sans, fontSize: 9, fontWeight: 700,
+                          fontFamily: fonts.sans, fontSize: fontSize.xs, fontWeight: 700,
                           letterSpacing: 0.6, textTransform: 'uppercase',
                           color: amber(0.85),
                           border: `1px solid ${amber(0.35)}`,
@@ -769,7 +769,7 @@ export const AddDropPlayerModal = ({
                       </span>
                     )}
                     {isRostered && (
-                      <span style={{ fontFamily: fonts.sans, fontSize: 9, fontWeight: 700, letterSpacing: '0.5px', color: colors.danger, textTransform: 'uppercase' }}>
+                      <span style={{ fontFamily: fonts.sans, fontSize: fontSize.xs, fontWeight: 700, letterSpacing: '0.5px', color: colors.danger, textTransform: 'uppercase' }}>
                         Unavailable
                       </span>
                     )}

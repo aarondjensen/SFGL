@@ -19,8 +19,9 @@ import { handleSyncCronSchedule } from './_cronSync.js';
 import { NameSet, namesMatch, auditNames, suggestMatches, SUSPECTED_MISMATCH_SCORE } from './_playerNames.js';
 import {
   SEASON, getETNow, abbreviateName, waiverCutoff, getTournamentLockHourET, getTeeTimeLockMs,
-  isTournamentWeekOver, tournamentWeekEnd,
+  isTournamentWeekOver, tournamentWeekEnd, resolveTxTeam,
 } from './_league.js';
+import { buildPlayerAttributeIndex, hydratePlayer } from './_registry.js';
 import { scoringStarters, lineupFor, cutRuleForfeit, eligibleStarters, finishPositions } from './_rules.js';
 import {
   getSegmentForTournament, computeSwingAward, buildEffectiveRoster,
@@ -585,6 +586,24 @@ async function handleWaivers(res) {
     return res.json({ status: 'already_run', message: 'Waivers already processed today' });
   }
 
+  // Run lock. The "already run today" marker above is only written at the END
+  // of a run, so two overlapping invocations (a cron-job.org retry, or a manual
+  // curl during a slow run) both passed it and double-sent every email and
+  // push. A transaction on a lock document lets exactly one of them proceed; a
+  // lock older than 10 minutes is treated as abandoned so a crashed run cannot
+  // block the day.
+  const lockRef = db.collection('sfgl_data').doc('waiver_run_lock');
+  const gotLock = await db.runTransaction(async (t) => {
+    const snap = await t.get(lockRef);
+    const at = snap.exists ? Number(snap.data().at) || 0 : 0;
+    if (snap.exists && snap.data().value === today && Date.now() - at < 10 * 60 * 1000) return false;
+    t.set(lockRef, { key: 'waiver_run_lock', value: today, at: Date.now() });
+    return true;
+  });
+  if (!gotLock) {
+    return res.json({ status: 'in_progress', message: 'Another waiver run is in progress' });
+  }
+
   // Load transactions
   const txSnap = await db.collection('transactions').get();
   const allTx = txSnap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -604,12 +623,25 @@ async function handleWaivers(res) {
   // waiver priority isn't affected by drift in the stored team.earnings
   // field. Mirrors the client-side fix in handleProcessAll.
   const derivedEarnings = getSeasonEarningsByTeam(tournamentsForWaivers);
-  const em = {}; teams.forEach(t => { em[t.name] = derivedEarnings[t.id] || 0; });
-  const pm = {}; [...teams].sort((a, b) => (derivedEarnings[a.id] || 0) - (derivedEarnings[b.id] || 0)).forEach((t, i) => { pm[t.name] = i; });
+  // Everything below is keyed by team ID. It used to be keyed by display name,
+  // which managers can edit, so a claim whose team had been renamed (or whose
+  // name no longer matched) was silently skipped while still being marked
+  // processed. A claim whose team cannot be resolved at all now FAILS with a
+  // reason instead.
+  const teamById = new Map(teams.map(t => [t.id, t]));
+  const nameOf = (id) => teamById.get(id)?.name || id;
+  const em = {}; teams.forEach(t => { em[t.id] = derivedEarnings[t.id] || 0; });
+  const pm = {}; [...teams].sort((a, b) => (derivedEarnings[a.id] || 0) - (derivedEarnings[b.id] || 0)).forEach((t, i) => { pm[t.id] = i; });
   let nextLastPlace = teams.length;
 
   const byTeam = {};
-  pending.forEach(w => { if (!byTeam[w.team]) byTeam[w.team] = []; byTeam[w.team].push(w); });
+  const orphanClaims = [];
+  pending.forEach(w => {
+    const owner = resolveTxTeam(w, teams);
+    if (!owner) { orphanClaims.push(w); return; }
+    if (!byTeam[owner.id]) byTeam[owner.id] = [];
+    byTeam[owner.id].push(w);
+  });
   Object.values(byTeam).forEach(c => c.sort((a, b) => (a.priority || 999) - (b.priority || 999)));
 
   // "Already rostered" must be judged against each team's EFFECTIVE roster —
@@ -635,6 +667,7 @@ async function handleWaivers(res) {
 
   const dropped = new Set(), done = new Set(), failed = new Set(), applied = [];
   const processedResults = [];
+  orphanClaims.forEach(w => processedResults.push({ ...w, status: 'failed', failReason: 'Team not found' }));
   let more = true;
 
   while (more) {
@@ -671,7 +704,7 @@ async function handleWaivers(res) {
       cs.slice(1).forEach(l => {
         const loseEarn = '$' + (em[l.tn] || 0).toLocaleString();
         failed.add(l.claim.id);
-        processedResults.push({ ...l.claim, status: 'failed', failReason: `Lost tiebreaker to ${w.tn} (${winEarn} vs ${loseEarn})` });
+        processedResults.push({ ...l.claim, status: 'failed', failReason: `Lost tiebreaker to ${nameOf(w.tn)} (${winEarn} vs ${loseEarn})` });
       });
       more = true;
     });
@@ -679,7 +712,9 @@ async function handleWaivers(res) {
 
   // Write to Firebase
   const batch = db.batch();
-  const processedDate = new Date().toLocaleDateString();
+  // ET, like every other league date (a UTC server date reads as tomorrow
+  // after an evening cutoff).
+  const processedDate = getETNow().toLocaleDateString('en-US');
 
   processedResults.forEach(r => {
     if (r.id) {
@@ -700,51 +735,13 @@ async function handleWaivers(res) {
       return snap.exists ? (snap.data().value || {}) : {};
     } catch (e) { console.warn('[cron] registry load skipped:', e); return {}; }
   })();
-  const attrIndex = (() => {
-    const idx = {};
-    const upsert = (name, a = {}) => {
-      if (!name) return;
-      const cur = idx[name] || {};
-      const limited = !!(cur.limited || a.limited);
-      idx[name] = {
-        ...cur, ...a, limited,
-        unlimited: limited ? false : !!(a.unlimited ?? cur.unlimited),
-        stars:           Math.max(cur.stars ?? 0, a.stars ?? 0),
-        yearsOfService:  Math.max(cur.yearsOfService ?? 0, a.yearsOfService ?? 0),
-        starts:          Math.max(cur.starts ?? 0, a.starts ?? 0),
-        eventsPlayed:    Math.max(cur.eventsPlayed ?? 0, a.eventsPlayed ?? 0),
-        cutsMade:        Math.max(cur.cutsMade ?? 0, a.cutsMade ?? 0),
-        pgaTourEarnings: Math.max(cur.pgaTourEarnings ?? 0, a.pgaTourEarnings ?? 0),
-        sfglEarnings:    Math.max(cur.sfglEarnings ?? 0, a.sfglEarnings ?? 0),
-        headshot: a.headshot || cur.headshot || '',
-      };
-    };
-    teams.forEach(t => (t.roster || []).forEach(p => upsert(p.name, p)));
-    (tournamentsForWaivers || []).forEach(t => {
-      const tr = t?.results?.teams;
-      if (!tr) return;
-      Object.values(tr).forEach(res => (res.players || []).forEach(pl => upsert(pl.name || pl, { limited: !!pl.limited })));
-    });
-    // Durable registry (sfgl_data/player-registry) — recovers attributes for a
-    // player who has vanished from every current roster and from results.
-    Object.entries(registryDoc || {}).forEach(([name, a]) => upsert(name, a));
-    return idx;
-  })();
-  const hydrate = (name) => {
-    const a = attrIndex[name] || {};
-    const limited = !!a.limited;
-    return {
-      name, limited,
-      unlimited: limited ? false : !!a.unlimited,
-      stars: a.stars ?? 0, yearsOfService: a.yearsOfService ?? 1,
-      starts: a.starts ?? 0, eventsPlayed: a.eventsPlayed ?? 0, cutsMade: a.cutsMade ?? 0,
-      pgaTourEarnings: a.pgaTourEarnings ?? 0, sfglEarnings: a.sfglEarnings ?? 0,
-      headshot: a.headshot || '',
-    };
-  };
+  // One shared implementation (api/_registry.js) — this used to be an inline
+  // copy that "mirrored" the client's and had to be kept in step by hand.
+  const attrIndex = buildPlayerAttributeIndex(teams, tournamentsForWaivers, registryDoc);
+  const hydrate = (name) => hydratePlayer(name, attrIndex);
 
   for (const w of applied) {
-    const team = teams.find(t => t.name === w.team);
+    const team = resolveTxTeam(w, teams);
     if (!team) continue;
     let roster = [...(team.roster || [])];
     if (w.droppedPlayer) roster = roster.filter(p => p.name !== w.droppedPlayer);
@@ -789,33 +786,33 @@ async function handleWaivers(res) {
     const body = claimsWonCount === 1
       ? '1 claim this week'
       : `${claimsWonCount} claims this week`;
-    for (const team of teams) {
-      if (!team?.id) continue;
-      try {
-        const result = await sendPushToTeam({
-          teamId: team.id,
-          event: 'waivers',
-          title: '⏰ Waiver results',
-          body,
-          deepLink: '#transactions',
-        });
-        pushResults.push({ team: team.name, event: 'waivers', ...result });
-      } catch (err) {
-        console.warn(`[push] waivers failed for ${team.name}:`, err.message);
-      }
-    }
+    // In parallel: these used to run one team at a time (two Firestore reads
+    // plus a send each), which is the slow part of the run and what a function
+    // timeout would cut off first. A failed push never fails the round.
+    const settled = await Promise.allSettled(teams.filter(t => t?.id).map(async (team) => {
+      const result = await sendPushToTeam({
+        teamId: team.id,
+        event: 'waivers',
+        title: '⏰ Waiver results',
+        body,
+        deepLink: '#transactions',
+      });
+      return { team: team.name, event: 'waivers', ...result };
+    }));
+    settled.forEach(r => {
+      if (r.status === 'fulfilled') pushResults.push(r.value);
+      else console.warn('[push] waivers failed:', r.reason?.message || r.reason);
+    });
   }
 
   // Send emails
   const managerEmails = await getEmailMap(settings, teams);
-  const emailResults = [];
-  for (const [teamName, email] of Object.entries(managerEmails)) {
-    try {
-      const html = buildWaiverResultsEmail(processedResults, teamName);
-      await sendEmail(email, '⏰ SFGL Waiver Results', html);
-      emailResults.push({ team: teamName, success: true });
-    } catch (err) { emailResults.push({ team: teamName, error: err.message }); }
-  }
+  const emailResults = (await Promise.allSettled(Object.entries(managerEmails).map(async ([teamName, email]) => {
+    await sendEmail(email, '⏰ SFGL Waiver Results', buildWaiverResultsEmail(processedResults, teamName));
+    return { team: teamName, success: true };
+  }))).map((r, i) => (r.status === 'fulfilled'
+    ? r.value
+    : { team: Object.keys(managerEmails)[i], error: r.reason?.message || String(r.reason) }));
 
   return res.json({
     status: 'processed', processed: applied.length,
@@ -2522,6 +2519,12 @@ async function handleResyncLegacyTournaments(res) {
   return res.json({ updated: tournaments.length });
 }
 
+// The actions an external scheduler pings (see README) — the ones whose
+// silence matters enough to record.
+const SCHEDULER_ACTIONS = new Set([
+  'waivers', 'process-results', 'owgr-rankings', 'lineup-reminder', 'lead-watch', 'field-check',
+]);
+
 export default async function handler(req, res) {
   const cronSecret = process.env.CRON_SECRET;
   const action = req.query.action || '';
@@ -2541,7 +2544,20 @@ export default async function handler(req, res) {
     }
   }
 
-  try {
+  // Heartbeat. Scheduler actions are pinged by an external service
+  // (cron-job.org) with no alerting of its own in this repo, so a silently dead
+  // schedule meant no waivers and no results until a manager complained. Each
+  // scheduler action now stamps sfgl_data/cron_status with when it last ran and
+  // how it ended; the commissioner's Data Sync panel shows it. The response is
+  // held until the stamp is written — a serverless function may be frozen the
+  // moment the response is sent.
+  const track = SCHEDULER_ACTIONS.has(action);
+  const startedAt = Date.now();
+  let captured; let hasBody = false;
+  const realJson = res.json.bind(res);
+  if (track) res.json = (body) => { captured = body; hasBody = true; return res; };
+
+  const dispatch = async () => {
     switch (action) {
       case 'waivers':           return await handleWaivers(res);
       case 'lineup-reminder':   return await handleLineupReminder(res);
@@ -2557,8 +2573,32 @@ export default async function handler(req, res) {
       case 'stamp-commissioner': return await handleStampCommissioner(req, res);
       default:                  return res.status(400).json({ error: 'Unknown action. Use ?action=waivers|lineup-reminder|process-results|notify-results|pgat-stats|lead-watch|field-check|name-audit|owgr-rankings|sync-cron-schedule|resync-legacy-tournaments' });
     }
+  };
+
+  try {
+    await dispatch();
   } catch (err) {
     console.error(`[cron] ${action} error:`, err);
-    return res.status(500).json({ error: err.message });
+    res.statusCode = 500;
+    captured = { error: err.message }; hasBody = true;
+    if (!track) return realJson(captured);
+  }
+
+  if (track) {
+    res.json = realJson;
+    const failed = res.statusCode >= 400 || !!captured?.error;
+    try {
+      await db.collection('sfgl_data').doc('cron_status').set({
+        key: 'cron_status',
+        value: { [action]: {
+          at: new Date().toISOString(),
+          ms: Date.now() - startedAt,
+          ok: !failed,
+          status: captured?.status || null,
+          error: failed ? String(captured?.error || res.statusCode) : null,
+        } },
+      }, { merge: true });
+    } catch (e) { console.warn('[cron] heartbeat write failed:', e?.message || e); }
+    if (hasBody) return realJson(captured);
   }
 }
