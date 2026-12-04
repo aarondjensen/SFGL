@@ -159,3 +159,7 @@ export function dedupeTokenDocs(tokenDocs) {
 
   return [...byDevice.values()];
 }
+
+// Shared golf data service (also used by Green Jacket Pool and Fantasy Hackers). Serves ESPN's
+// leaderboard JSON unmodified, so callers can parse it exactly as they would ESPN's own.
+export const GOLF_DATA_URL = process.env.GOLF_DATA_URL || 'https://golf-data-chi.vercel.app';
