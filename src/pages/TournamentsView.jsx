@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { fetchLiveShared, tournamentNamesMatch } from '../utils/liveFeed';
 import { Calendar, Trophy, Edit2, Save, ChevronDown, ChevronRight } from 'lucide-react';
 import { useDialog } from './DialogContext';
 
@@ -258,33 +259,13 @@ export const TournamentsView = ({
     let cancelled = false;
     let interval = null;
 
-    const fuzzyMatch = (liveName, appName) => {
-      if (!liveName || !appName) return false;
-      const norm = s => s.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
-      const a = norm(liveName);
-      const b = norm(appName);
-      if (a === b) return true;
-      if (a.includes(b) || b.includes(a)) return true;
-      const sig = s => s.split(/\s+/).filter(w => w.length > 2);
-      const aw = sig(a);
-      const bw = sig(b);
-      // A single shared GENERIC word ("open", "championship"...) is not
-      // enough to call it a match — otherwise "U.S. Open" matches "RBC
-      // Canadian Open". Require a shared DISTINCTIVE word, or 2+ shared words.
-      const GENERIC = new Set(['the','presented','open','championship','classic','invitational','challenge','tournament','cup','golf','am','proam']);
-      const shared = bw.filter(w => aw.includes(w));
-      const distinctiveShared = shared.filter(w => !GENERIC.has(w));
-      return distinctiveShared.length >= 1 || shared.length >= 2;
-    };
-
     const fetchLive = () => {
-      fetch('/api/live')
-        .then(r => r.ok ? r.json() : null)
+      fetchLiveShared()
         .then(data => {
           if (cancelled) return;
           if (!data?.players?.length) { setLiveData(null); return; }
           const liveTournament = data.tournamentName || data.eventName || '';
-          if (liveTournament && !fuzzyMatch(liveTournament, activeTournamentForLive.name)) {
+          if (liveTournament && !tournamentNamesMatch(liveTournament, activeTournamentForLive.name)) {
             setLiveData(null);
             return;
           }

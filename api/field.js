@@ -14,6 +14,7 @@ const HEADERS = {
 import { extractNextData, nameToSlug, GOLF_DATA_URL } from './_constants.js';
 import { safeEqual } from './_auth.js';
 import { NameMap, NameSet, resolveAlias } from './_playerNames.js';
+import { applyCors } from './_cors.js';
 
 function walkAll(obj, fn) {
   if (!obj || typeof obj !== 'object') return;
@@ -1185,7 +1186,7 @@ export async function probeUrl(raw, find = '') {
 
 // ── Handler ───────────────────────────────────────────────────────────────────
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  applyCors(req, res);
   res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=600');
   if (req.method === 'OPTIONS') return res.status(200).end();
 

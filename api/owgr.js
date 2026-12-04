@@ -9,6 +9,7 @@
 // constant that had to be updated by hand each season — the new dynamic
 // approach captures the full ranking depth automatically.
 
+import { applyCors } from './_cors.js';
 const API_URL = 'https://apiweb.owgr.com/api/owgr/rankings/getRankings';
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
@@ -41,8 +42,7 @@ function extractPlayers(data) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  applyCors(req, res);
   // Cache for 1 hour on Vercel CDN; rankings don't change more often than weekly
   res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=7200');
   if (req.method === 'OPTIONS') return res.status(200).end();

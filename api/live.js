@@ -12,10 +12,10 @@ const HEADERS = {
 
 import { extractNextData, isPgaTourTournament, GOLF_DATA_URL } from './_constants.js';
 import { fetchServiceLive } from './_live.js';
+import { applyCors } from './_cors.js';
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  applyCors(req, res);
   // Cache for 2 minutes on Vercel CDN during live play
   // Wave 5: cache aligned to the 5-minute client poll interval. With 5 managers
   // polling out-of-sync, the previous 2-minute CDN cache forced a re-fetch from

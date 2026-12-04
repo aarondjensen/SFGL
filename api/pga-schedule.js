@@ -47,6 +47,7 @@
 // - Cache: 1 hour CDN cache. Schedule data is published once per year and
 //   then mostly static; we don't need fresh-every-request behavior here.
 
+import { applyCors } from './_cors.js';
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
   'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
@@ -370,8 +371,7 @@ async function fromService(season) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  applyCors(req, res);
   res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=86400');
   if (req.method === 'OPTIONS') return res.status(200).end();
 

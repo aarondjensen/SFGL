@@ -22,7 +22,9 @@ export const DialogProvider = ({ children }) => {
     const id = Date.now() + Math.random();
     const position = options.position === 'top' ? 'top' : 'bottom';
     setToasts(prev => [...prev, { id, message, type, position }]);
-    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 4000);
+    // Errors linger longer: they are the ones a person needs time to read, and
+    // the ones a screen-reader user can least afford to miss.
+    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), type === 'error' ? 8000 : 4000);
   }, []);
 
   const removeToast = useCallback((id) => {
@@ -93,7 +95,9 @@ export const DialogProvider = ({ children }) => {
               const accent = toastAccent(toast.type);
               const Icon   = ToastIcon(toast.type);
               return (
-                <div key={toast.id} style={{
+                <div key={toast.id}
+                  role={toast.type === 'error' ? 'alert' : 'status'}
+                  style={{
                   background: accent.bg,
                   border: `1px solid ${accent.border}`,
                   borderRadius: 3,

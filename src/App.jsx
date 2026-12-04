@@ -698,6 +698,20 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
   useEffect(() => { if (staleCollections.length === 0) setStaleDismissed(false); }, [staleCollections]);
 
   const [retrying, setRetrying] = useState(false);
+
+  // A new deploy has taken over this page. The service worker serves the shell
+  // cache-first and skipWaiting()s, so an open tab keeps running the OLD bundle
+  // against whatever schema the new deploy writes until something reloads it.
+  // controllerchange is the signal; the guard on an existing controller skips
+  // the very first install, where nothing is stale.
+  const [updateReady, setUpdateReady] = useState(false);
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return undefined;
+    if (!navigator.serviceWorker.controller) return undefined;
+    const onChange = () => setUpdateReady(true);
+    navigator.serviceWorker.addEventListener('controllerchange', onChange);
+    return () => navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+  }, []);
   const retryLoad = useCallback(async () => {
     setRetrying(true);
     try { await refetch(); } finally { setRetrying(false); }
@@ -836,6 +850,35 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
               }}
             >
               Sign in
+            </button>
+          </div>
+        )}
+
+        {/* ── Update banner ── a newer version of the app is live; tap to load it. */}
+        {updateReady && (
+          <div
+            role="status"
+            aria-live="polite"
+            style={{
+              display: 'flex', alignItems: 'center', gap: 10,
+              maxWidth: 720, margin: '0 auto', padding: '8px 16px 10px',
+              fontFamily: fonts.sans, fontSize: fontSize.base,
+              color: white(0.75),
+            }}
+          >
+            <span style={{ flex: 1, minWidth: 0, lineHeight: 1.35 }}>
+              A new version of SFGL is available.
+            </span>
+            <button
+              onClick={() => window.location.reload()}
+              style={{
+                flexShrink: 0, padding: '8px 12px', minHeight: 36, borderRadius: 4,
+                background: white(0.06), border: `1px solid ${white(0.18)}`,
+                color: white(0.85), fontFamily: fonts.sans, fontSize: fontSize.caption,
+                letterSpacing: 0.4, textTransform: 'uppercase', cursor: 'pointer',
+              }}
+            >
+              Reload
             </button>
           </div>
         )}

@@ -1,0 +1,20 @@
+# Publishes firestore.rules. MANUAL ONLY: the header of firestore.rules says it is
+# the source of truth, but it was reconstructed once and the live rules can drift,
+# so a human decides when to push it (Actions -> Deploy Firestore rules -> Run).
+# Needs the repo secret FIREBASE_SERVICE_ACCOUNT (service-account JSON with the
+# "Firebase Rules Admin" role) and the variable FIREBASE_PROJECT_ID.
+name: Deploy Firestore rules
+on:
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Authenticate
+        run: |
+          echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}' > "$RUNNER_TEMP/sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+      - run: npx --yes firebase-tools@latest deploy --only firestore:rules --project "${{ vars.FIREBASE_PROJECT_ID }}" --non-interactive

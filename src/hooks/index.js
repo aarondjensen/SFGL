@@ -666,7 +666,7 @@ export const useLeague = (STORAGE_KEYS) => {
       await storage.set(STORAGE_KEYS.GLOBAL_PLAYER_STATS, resolved);
     } catch (e) {
       console.error('[useLeague] stats write failed:', e);
-      try { await storage.set(STORAGE_KEYS.GLOBAL_PLAYER_STATS, resolved); } catch {}
+      try { await storage.set(STORAGE_KEYS.GLOBAL_PLAYER_STATS, resolved); } catch (e) { console.warn('[useLeague] could not persist player stats locally:', e?.message || e); }
     }
   }, [STORAGE_KEYS.GLOBAL_PLAYER_STATS]);
 
@@ -679,7 +679,7 @@ export const useLeague = (STORAGE_KEYS) => {
       await storage.set(STORAGE_KEYS.HEADSHOTS, resolved);
     } catch (e) {
       console.error('[useLeague] headshots write failed:', e);
-      try { await storage.set(STORAGE_KEYS.HEADSHOTS, resolved); } catch {}
+      try { await storage.set(STORAGE_KEYS.HEADSHOTS, resolved); } catch (e) { console.warn('[useLeague] could not persist headshots locally:', e?.message || e); }
     }
   }, [STORAGE_KEYS.HEADSHOTS]);
 

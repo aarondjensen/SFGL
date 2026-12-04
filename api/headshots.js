@@ -10,6 +10,7 @@
 
 import { extractNextData, GOLF_DATA_URL } from './_constants.js';
 import { nameKey } from './_playerNames.js';
+import { applyCors } from './_cors.js';
 
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
@@ -98,8 +99,7 @@ const MANUAL_OVERRIDES = {
 };
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  applyCors(req, res);
   // Cache for 1 hour — short enough that manual override updates propagate
   // quickly; long enough that repeated client renders within an hour share
   // the same ESPN fetch. Was previously 6h but the long window made it
@@ -114,6 +114,13 @@ export default async function handler(req, res) {
   // event before returning 400.
   if (!names && debug !== '1') {
     return res.status(400).json({ error: 'Provide ?names=Player+Name,Another+Player' });
+  }
+  // Bound the work one request can ask for. Every name can fan out to an
+  // upstream lookup, and the response is CDN-cached per URL, so an unbounded
+  // list is both an amplifier and a cache-filling tool. 300 is well above the
+  // largest legitimate batch (every rostered player plus the free-agent view).
+  if (typeof names === 'string' && (names.length > 12000 || names.split(',').length > 300)) {
+    return res.status(400).json({ error: 'Too many names — send at most 300 per request.' });
   }
 
   try {
