@@ -546,11 +546,17 @@ async function findESPNEvent(fromOffset = 0, trace = espnTrace(), maxOffset = 14
   // files the event under, and the bare endpoint simply returns what is on now.
   // The dated scan below stays as the fallback it always was.
   const urls = [];
-  if (fromOffset === 0) urls.push('https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard');
+  // Each entry is a [service, espn] pair of the same request: the shared golf-data
+  // service (ESPN JSON, unmodified) is tried first, direct ESPN second.
+  const pair = (qs) => [
+    `${GOLF_DATA_URL}/api/v1/scoreboard${qs}`,
+    `https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard${qs}`,
+  ];
+  if (fromOffset === 0) urls.push(pair(''));
   for (let offset = fromOffset; offset <= maxOffset; offset++) {
     const d = new Date(); d.setDate(d.getDate() + offset);
     const ds = `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
-    urls.push(`https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard?dates=${ds}`);
+    urls.push(pair(`?dates=${ds}`));
   }
 
   for (let i = 0; i < urls.length; i++) {
@@ -563,9 +569,13 @@ async function findESPNEvent(fromOffset = 0, trace = espnTrace(), maxOffset = 14
     // Per-request, so one refusal or one DNS blip does not end the scan. This
     // used to throw straight out through every caller's swallow, which turned
     // a transient network error into "ESPN has no event".
-    try { r = await fetch(urls[i], { headers: ESPN_HEADERS }); }
-    catch (e) { trace.sbCodes.add(`fetch:${e.message}`); continue; }
-    if (!r.ok) { trace.sbCodes.add(String(r.status)); continue; }
+    for (const u of urls[i]) {
+      try { r = await fetch(u, { headers: ESPN_HEADERS }); }
+      catch (e) { trace.sbCodes.add(`fetch:${e.message}`); r = null; continue; }
+      if (r.ok) break;
+      trace.sbCodes.add(String(r.status));
+    }
+    if (!r || !r.ok) continue;
     trace.sbOk++;
     const data = await r.json();
     const pga = (data?.events || []).filter(e => e.status?.type?.state !== 'post');

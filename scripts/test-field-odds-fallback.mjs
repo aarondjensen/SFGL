@@ -341,7 +341,9 @@ console.log('\n── discovery does not fail silently or expensively ──');
   // A golf event spans four days, so a single-day `dates=` is a guess about
   // which day ESPN files it under. The bare endpoint just returns what is on.
   check('the bare scoreboard is tried before the dated scan',
-    /scoreboard'\)/.test(src));
+    // bare (no `dates`) request is pushed first, and only when starting from today
+    /scoreboard'\)|fromOffset === 0\) urls\.push\(pair\(''\)\)/.test(src)
+    && src.indexOf("urls.push(pair(''))") < src.indexOf('urls.push(pair(`?dates='));
 
   // This runs on every origin miss now that any unpriced player triggers it.
   // A 15-day scan against an ESPN that is refusing us is pure latency inside a

@@ -327,6 +327,7 @@ async function getCurrentPgaEventIds() {
     return _currentEventCache.ids;
   }
   const endpoints = [
+    `${GOLF_DATA_URL}/api/v1/scoreboard`, // shared golf-data service (ESPN JSON, unmodified)
     'https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard',
     'https://site.api.espn.com/apis/site/v2/sports/golf/leaderboard',
   ];
