@@ -32,6 +32,8 @@ if (typeof window !== 'undefined') {
 import { DialogProvider } from './pages/DialogContext';
 import { ErrorBoundary, addGlobalErrorReporters }  from './pages/ErrorBoundary';
 import { PullToRefresh }  from './pages/PullToRefresh';
+import { LineupLockPill } from './components/LineupLockPill';
+import { getCurrentTournamentIndex } from './utils';
 
 // ── Eagerly loaded views (shown on first visit / lightweight) ──────────────
 import { StandingsView }  from './pages/StandingsView';
@@ -146,13 +148,31 @@ const MORE_MENU_ITEM_STYLE = {
   whiteSpace: 'nowrap',
 };
 
-// Read the current URL hash and return the corresponding valid tab ID, or
-// null if the hash is empty / invalid. Browser hashes include the leading
-// '#' character, which we strip before lookup.
-const getTabFromHash = () => {
-  if (typeof window === 'undefined') return null;
-  const raw = (window.location.hash || '').replace(/^#/, '').trim().toLowerCase();
-  return VALID_TAB_IDS.has(raw) ? raw : null;
+// Split the URL hash into { tab, param }. The grammar is `#<tab>` or
+// `#<tab>/<param>` — `#rosters/<teamId>` opens a specific team,
+// `#tournaments/<name>` expands a specific event. `tab` is null for an empty or
+// unknown hash (so `#foo` can't strand the app in a no-tab limbo); `param` is
+// URI-decoded, and '' when absent or malformed.
+const parseHash = () => {
+  if (typeof window === 'undefined') return { tab: null, param: '' };
+  const raw = (window.location.hash || '').replace(/^#/, '').trim();
+  const slash = raw.indexOf('/');
+  const tabPart = (slash === -1 ? raw : raw.slice(0, slash)).toLowerCase();
+  let param = slash === -1 ? '' : raw.slice(slash + 1);
+  try { param = decodeURIComponent(param); } catch { param = ''; }
+  return { tab: VALID_TAB_IDS.has(tabPart) ? tabPart : null, param };
+};
+
+// Just the tab. Existing callers (initial state, hashchange) only need this.
+const getTabFromHash = () => parseHash().tab;
+
+// Rewrite the hash WITHOUT adding a history entry. Used to keep `#rosters/<id>`
+// in step with the team dropdown: the tab switch already made the entry the
+// back button should return to, and a new one per dropdown change would make
+// Back crawl through every team looked at. replaceState fires no hashchange.
+const replaceHash = (hash) => {
+  if (typeof window === 'undefined' || window.location.hash === hash) return;
+  history.replaceState(null, '', window.location.pathname + window.location.search + hash);
 };
 
 // How long a rostered player's headshot lookup is considered fresh. Also the
@@ -190,6 +210,8 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
   // 'standings' for empty / invalid hashes. Lazy initializer ensures this
   // runs exactly once on mount, not on every render.
   const [activeTab, setActiveTab] = useState(() => getTabFromHash() || 'standings');
+  // Bumped on every hashchange so effects that read the hash's param re-run.
+  const [hashTick, setHashTick] = useState(0);
 
   // ── URL hash routing ────────────────────────────────────────────────────
   // Two-way sync between activeTab and window.location.hash so the browser
@@ -207,7 +229,9 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
   // The hashchange listener still treats empty hash as 'standings'.
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const current = (window.location.hash || '').replace(/^#/, '').toLowerCase();
+    // Only the tab part: `#rosters/<teamId>` is still the rosters tab, and
+    // overwriting it with a bare `#rosters` would throw the deep link away.
+    const current = (window.location.hash || '').replace(/^#/, '').toLowerCase().split('/')[0];
     if (activeTab === 'standings') {
       // Strip the hash for the default tab — cosmetic, keeps URLs clean.
       // Use pushState so back/forward still navigates between tabs
@@ -247,6 +271,9 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
       // the writer effect above. React would no-op anyway but skipping the
       // call is cleaner.
       setActiveTab(prev => prev === next ? prev : next);
+      // The param can change with the tab unchanged (a notification tap or a
+      // pasted link while the app is open) — tell the effects below to re-read.
+      setHashTick(n => n + 1);
     };
     window.addEventListener('hashchange', handler);
     return () => window.removeEventListener('hashchange', handler);
@@ -300,6 +327,11 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
   // Guard against useLeague returning null/undefined when Firebase load fails
   const safeTeams        = Array.isArray(teams)        ? teams        : [];
   const safeTournaments  = Array.isArray(tournaments)  ? tournaments  : [];
+  // The event the lock countdown is about: the one in play, else the one this
+  // calendar week points at (same fallback chain the Rosters tab uses).
+  const lockPillTournament = safeTournaments.find(t => t.playing)
+    || safeTournaments[getCurrentTournamentIndex(safeTournaments)]
+    || null;
   const safeTransactions = Array.isArray(transactions) ? transactions : [];
   // Memoized so the identity only changes when `headshots` does — the
   // self-heal sweep below keys a ref-sync effect off it.
@@ -389,6 +421,38 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
     const team = teamId ? resolvedTeams.find(t => t.id === teamId) : null;
     setLoggedInUser(team ? (team.owner || team.name) : null);
   }, [authUser, claims, resolvedTeams]);
+
+  // ── Deep links: #rosters/<teamId> and #tournaments/<name> ────────────────
+  // The hash is the source of truth for WHICH team / event, the same way it is
+  // for which tab. Reading goes through the hash at effect time (not mirrored
+  // state), so there is nothing to go stale when the user changes the dropdown.
+  const selectedTeamRef = useRef(selectedTeam);
+  useEffect(() => { selectedTeamRef.current = selectedTeam; }, [selectedTeam]);
+
+  // hash → team. Covers a link opened while the app is already running, and
+  // Back/Forward between two teams. The first load is handled by RostersView
+  // (preferTeamId) because it also has to beat its own "jump to my team" effect.
+  useEffect(() => {
+    if (activeTab !== 'rosters') return;
+    const { tab, param } = parseHash();
+    if (tab !== 'rosters' || !param) return;
+    if (param !== selectedTeamRef.current && resolvedTeams.some(t => t.id === param)) {
+      setSelectedTeam(param);
+    }
+  }, [activeTab, hashTick, resolvedTeams]);
+
+  // team → hash, so the URL of whatever is on screen can be shared.
+  useEffect(() => {
+    if (activeTab !== 'rosters' || !selectedTeam) return;
+    replaceHash(`#rosters/${encodeURIComponent(selectedTeam)}`);
+  }, [activeTab, selectedTeam]);
+
+  // Event deep link: read at render, applied by TournamentsView; written back
+  // from its expand/collapse so the URL tracks what is open.
+  const tournamentFocus = activeTab === 'tournaments' ? parseHash().param : '';
+  const onTournamentFocusChange = useCallback((name) => {
+    replaceHash(name ? `#tournaments/${encodeURIComponent(name)}` : '#tournaments');
+  }, []);
 
   // Manager Activity heartbeat — record a login once, when the team resolves.
   const loginRecordedRef = useRef(false);
@@ -854,6 +918,16 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
           </div>
         )}
 
+        {/* ── Lineup lock countdown ── on every tab, for a manager who owns a team. */}
+        {!isGuest && loggedInTeamId && (
+          <LineupLockPill
+            tournament={lockPillTournament}
+            team={resolvedTeams.find(t => t.id === loggedInTeamId)}
+            lineupSize={settings?.lineupSize ?? 5}
+            onOpen={() => { setSelectedTeam(loggedInTeamId); setActiveTab('rosters'); }}
+          />
+        )}
+
         {/* ── Update banner ── a newer version of the app is live; tap to load it. */}
         {updateReady && (
           <div
@@ -1054,6 +1128,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
               globalPlayerStats={globalPlayerStats}
               headshots={safeHeadshots}
               updateHeadshots={updateHeadshots}
+              preferTeamId={parseHash().param}
             />
           )}
           {activeTab === 'transactions' && (
@@ -1079,6 +1154,8 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
               setTournaments={updateTournaments}
               teams={resolvedTeams}
               transactions={safeTransactions}
+              focusTournament={tournamentFocus}
+              onFocusChange={onTournamentFocusChange}
             />
           )}
           {activeTab === 'archive' && (

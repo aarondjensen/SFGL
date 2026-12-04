@@ -892,7 +892,8 @@ async function handleLineupReminder(res) {
         event: 'lineupLock',
         title: '⛳ Lineup lock today',
         body: `Set your lineup for ${activeTourney.name} — locks at ${lockTime} ET.`,
-        deepLink: '#rosters',
+        // Straight to this manager's own lineup — see parseHash() in App.jsx.
+        deepLink: `#rosters/${encodeURIComponent(team.id)}`,
       });
       results.push({ team: team.name, pushSent: pushResult.sent });
     } catch (err) {

@@ -211,6 +211,45 @@ export const isTournamentLocked = (tournament) => {
   return et >= lockTime;
 };
 
+/**
+ * Milliseconds until lineups lock for this tournament, or null when the lock
+ * instant cannot be determined. Negative once locked.
+ *
+ * Same two branches as isTournamentLocked, kept in step with it on purpose: a
+ * published first tee time is an ABSOLUTE instant and is compared with
+ * Date.now(); the hour-based fallback lives in getETNow()'s shifted wall-clock
+ * frame, so it is differenced against getETNow() and never against Date.now().
+ * Mixing the frames would shift the countdown by the runtime's offset from ET —
+ * hours, for anyone not on the east coast.
+ */
+export const msUntilLineupLock = (tournament, nowMs = Date.now()) => {
+  if (!tournament) return null;
+
+  const teeMs = getTeeTimeLockMs(tournament);
+  if (teeMs !== null) return teeMs - nowMs;
+
+  const startDate = getTournamentStartDate(tournament);
+  if (!startDate) return null;
+  const thursday = new Date(startDate);
+  while (thursday.getDay() !== 4) thursday.setDate(thursday.getDate() + 1);
+  const lockTime = new Date(thursday);
+  lockTime.setHours(getTournamentLockHourET(tournament), 0, 0, 0);
+  return lockTime - getETNow();
+};
+
+/** 183 min → "3h 3m"; 50 h → "2d 2h"; under a minute → "<1m". */
+export const formatLockCountdown = (ms) => {
+  if (!Number.isFinite(ms) || ms <= 0) return 'now';
+  const mins = Math.floor(ms / 60000);
+  if (mins < 1) return '<1m';
+  const d = Math.floor(mins / 1440);
+  const h = Math.floor((mins % 1440) / 60);
+  const m = mins % 60;
+  if (d >= 1) return `${d}d ${h}h`;
+  if (h >= 1) return `${h}h ${m}m`;
+  return `${m}m`;
+};
+
 export const isLineupEditingOpen = (tournament) => {
   if (isTournamentLocked(tournament)) return false;
   const et      = getETNow();

@@ -185,6 +185,10 @@ export const TournamentsView = ({
   setTournaments,
   teams = [],
   transactions = [],
+  // Deep link (#tournaments/<name>): the event to open, and a callback that
+  // reports what is open so the App can keep the URL shareable.
+  focusTournament = '',
+  onFocusChange,
 }) => {
   const [editMode,         setEditMode]         = useState(false);
   // The schedule editor is a card list below 900px and a table above it — see
@@ -232,7 +236,27 @@ export const TournamentsView = ({
     }
   }, [completedSorted, hasAutoExpanded, localTournaments]);
 
-  const toggleExpansion = (name) => setExpandedTournament(prev => prev === name ? null : name);
+  const toggleExpansion = (name) => {
+    const next = expandedTournament === name ? null : name;
+    setExpandedTournament(next);
+    onFocusChange?.(next);
+  };
+
+  // Open (and scroll to) the event a deep link names. Runs again when the link
+  // changes while the view is mounted; an unknown name is ignored.
+  useEffect(() => {
+    if (!focusTournament) return;
+    if (!localTournaments.some(t => t.name === focusTournament)) return;
+    setExpandedTournament(focusTournament);
+    setHasAutoExpanded(true);
+    // After the row has rendered expanded.
+    const id = setTimeout(() => {
+      const row = [...document.querySelectorAll('tr[data-tournament]')]
+        .find(el => el.dataset.tournament === focusTournament);
+      row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 50);
+    return () => clearTimeout(id);
+  }, [focusTournament, localTournaments]);
 
   // ── Live leaderboard fetch for the active tournament ──────────────────────
   // Mirrors the same pattern as RostersView: poll /api/live every 5 min,
@@ -1344,6 +1368,7 @@ export const TournamentsView = ({
           return (
             <React.Fragment key={t.name}>
             <tr
+              data-tournament={t.name}
               style={{
                 // Fixed row height accommodates tournament names that spill
                 // to a 2nd line, so every row reads as the same size whether

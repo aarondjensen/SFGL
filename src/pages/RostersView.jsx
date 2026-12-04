@@ -430,6 +430,9 @@ export const RostersView = ({
   loggedInTeamId, isCommissioner, globalPlayerStats, headshots,
   updateHeadshots,
   leagueSettings = {}, settings,
+  // A team named by the URL hash (#rosters/<id>). Honoured once, ahead of the
+  // jump to the manager's own team, so a shared link opens what it points at.
+  preferTeamId = '',
 }) => {
   // leagueSettings may come from either prop name (App passes settings=)
   const resolvedSettings = settings || leagueSettings;
@@ -521,10 +524,17 @@ export const RostersView = ({
   // Switch to the logged-in manager's team when their claimed team resolves
   // (e.g. after login). Keyed on loggedInTeamId, not the owner name.
   const prevLoggedInTeamId = React.useRef(null);
+  const preferAppliedRef = React.useRef(false);
   useEffect(() => {
     if (teams.length === 0) return;
     const userTeam = loggedInTeamId ? teams.find(t => t.id === loggedInTeamId) : null;
-    if (loggedInTeamId && loggedInTeamId !== prevLoggedInTeamId.current && userTeam) {
+    const preferred = preferTeamId ? teams.find(t => t.id === preferTeamId) : null;
+    if (preferred && !preferAppliedRef.current) {
+      // A deep link names a team: open it, and do not let the claim resolving a
+      // moment later yank the view back to the manager's own team.
+      preferAppliedRef.current = true;
+      setSelectedTeam(preferred.id);
+    } else if (loggedInTeamId && loggedInTeamId !== prevLoggedInTeamId.current && userTeam && !preferAppliedRef.current) {
       // User just signed in / their claim resolved — jump to their team
       setSelectedTeam(userTeam.id);
     } else if (!selectedTeam) {
@@ -532,7 +542,7 @@ export const RostersView = ({
       setSelectedTeam(userTeam?.id ?? teams[0].id);
     }
     prevLoggedInTeamId.current = loggedInTeamId;
-  }, [selectedTeam, teams, loggedInTeamId, setSelectedTeam]);
+  }, [selectedTeam, teams, loggedInTeamId, setSelectedTeam, preferTeamId]);
 
   const team          = teams.find(t => t.id === selectedTeam);
   const rosterFromHook = useRoster(team, transactions, activeTournamentIndex, tournaments);
