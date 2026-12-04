@@ -1,3 +1,4 @@
+import { HEADSHOT_OVERRIDES } from '../../api/_headshotOverrides.js';
 // utils/headshotUtils.js
 // Shared headshot helpers used by RostersView, AddDropPlayerModal, WaiverQueue,
 // and any other component that renders a player avatar.
@@ -38,11 +39,8 @@ const pgaUrl  = (id) => `${PGA_BASE}/headshots_${id}.png`;
 //
 // Verify each ID at https://www.espn.com/golf/player/_/id/{ID}
 //
-// ⚠ Mirrored in api/headshots.js MANUAL_OVERRIDES (separate deploy target,
-// can't share a module). Keep the two in sync.
-const MANUAL_OVERRIDES = {
-  'Alex Fitzpatrick': '4364865', // .../id/4364865/alex-fitzpatrick — Matt's brother
-};
+// The map lives in api/_headshotOverrides.js, shared with /api/headshots.
+const MANUAL_OVERRIDES = HEADSHOT_OVERRIDES;
 
 /**
  * Ordered list of candidate image URLs for a player, best first.

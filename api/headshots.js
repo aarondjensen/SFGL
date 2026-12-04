@@ -10,6 +10,8 @@
 
 import { extractNextData, GOLF_DATA_URL } from './_constants.js';
 import { nameKey } from './_playerNames.js';
+import { SEASON } from './_league.js';
+import { HEADSHOT_OVERRIDES } from './_headshotOverrides.js';
 
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
@@ -87,19 +89,13 @@ async function getBackfillEventIds(season) {
 // spaced. Verify each ID against the ESPN profile URL:
 //   https://www.espn.com/golf/player/_/id/{ID}/{name-slug}
 //
-// ⚠ A near-duplicate of this map lives in src/utils/headshotUtils.js, which
-// applies at RENDER time and therefore wins even over what this endpoint
-// returns. api/ and src/ are separate deploy targets and can't share a module
-// (same constraint as NAME_ALIASES / normalizeNordic). Keep the two in sync:
-// this one fixes the DATA (its result is persisted to /players/{name}.espn_id),
-// the client one is the last-resort display guarantee.
-const MANUAL_OVERRIDES = {
-  'alex fitzpatrick': '4364865', // verified at .../id/4364865/alex-fitzpatrick
-};
+// The map itself lives in ./_headshotOverrides.js (shared with the browser's
+// render-time fallback). Keys here are normalized so lookups go through nameKey.
+const MANUAL_OVERRIDES = Object.fromEntries(
+  Object.entries(HEADSHOT_OVERRIDES).map(([name, id]) => [nameKey(name), id]),
+);
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   // Cache for 1 hour — short enough that manual override updates propagate
   // quickly; long enough that repeated client renders within an hour share
   // the same ESPN fetch. Was previously 6h but the long window made it
@@ -115,9 +111,16 @@ export default async function handler(req, res) {
   if (!names && debug !== '1') {
     return res.status(400).json({ error: 'Provide ?names=Player+Name,Another+Player' });
   }
+  // Bound the work one request can ask for. The endpoint is public and its CDN
+  // cache is keyed on the query string, so an unbounded list is both a way to
+  // bypass the cache and a way to make one invocation arbitrarily expensive.
+  // The app sends the whole roster (~150 names) in one call.
+  if (typeof names === 'string' && (names.length > 8000 || names.split(',').length > 300)) {
+    return res.status(400).json({ error: 'Too many names in one request' });
+  }
 
   try {
-    const season = new Date().getUTCFullYear();
+    const season = SEASON;
 
     // Resolve a batch of names against an index. Manual overrides win outright
     // (verified IDs that bypass the strict matcher to avoid brother/relative

@@ -22,7 +22,7 @@
 // ============================================================================
 
 import React from 'react';
-import { playersApi, playerRankingsApi } from '../../api/firebase';
+import { playersApi, playerRankingsApi, sfglDataApi } from '../../api/firebase';
 import { colors, fonts, white, fontSize } from '../../theme.js';
 import { M, SyncStatusBanner, LastSyncedLine, disabledBtn } from './adminStyles';
 import { useDialog } from '../DialogContext';
@@ -31,6 +31,36 @@ import { useDialog } from '../DialogContext';
 // (see utils/headshotUtils.js). A numeric ESPN athlete ID becomes:
 //   https://a.espncdn.com/i/headshots/golf/players/full/{id}.png
 const ESPN_HEADSHOT_BASE = 'https://a.espncdn.com/i/headshots/golf/players/full';
+
+// Scheduler health. api/cron.js stamps sfgl_data/cron_status every time an
+// externally-scheduled action runs, so a dead schedule shows up here rather than
+// as a manager asking why waivers never processed.
+const CRON_LABELS = {
+  'waivers': 'Waivers', 'process-results': 'Results', 'owgr-rankings': 'OWGR rankings',
+  'lineup-reminder': 'Lineup reminder', 'lead-watch': 'Lead watch', 'field-check': 'Field check',
+};
+const SchedulerStatus = () => {
+  const [status, setStatus] = React.useState(undefined); // undefined = loading, null = none
+  React.useEffect(() => {
+    let live = true;
+    sfglDataApi.get('cron_status').then(v => { if (live) setStatus(v || null); }).catch(() => { if (live) setStatus(null); });
+    return () => { live = false; };
+  }, []);
+  const rows = Object.entries(CRON_LABELS).map(([k, label]) => ({ k, label, r: status?.[k] }));
+  return (
+    <div style={M.group}>
+      <div style={M.eyebrow}>⏱ Scheduler status</div>
+      {status === undefined ? <div style={M.descText}>Loading…</div> : rows.map(({ k, label, r }) => (
+        <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontFamily: fonts.sans, fontSize: fontSize.base, padding: '3px 0' }}>
+          <span style={{ color: colors.textPrimary }}>{label}</span>
+          <span style={{ color: !r ? colors.textMuted : r.ok ? colors.success : colors.danger, textAlign: 'right' }}>
+            {!r ? 'never run' : `${r.ok ? 'OK' : 'FAILED'} · ${new Date(r.at).toLocaleString()}${r.ok ? '' : ` · ${r.error}`}`}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+};
 
 export const DataSyncPanel = ({
   allPlayers, setAllPlayers, teams,
@@ -245,6 +275,8 @@ export const DataSyncPanel = ({
       <div style={M.descText}>
         Refresh OWGR world rankings. Runs automatically every Monday at 5pm ET — use this button to force an off-cycle refresh.
       </div>
+
+      <SchedulerStatus />
 
       <div style={M.group}>
         <div style={M.eyebrow}>🌍 OWGR Rankings</div>
