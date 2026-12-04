@@ -487,7 +487,7 @@ const ConflictSummary = ({ pending, teams }) => {
                     }}
                   >
                     <span style={{
-                      fontSize: 9,
+                      fontSize: fontSize.xs,
                       fontWeight: 700,
                       width: 14,
                       textAlign: 'center',

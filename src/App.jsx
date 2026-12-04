@@ -1,3 +1,4 @@
+import { log } from './utils/log';
 import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from 'react';
 import { Trophy, Users, DollarSign, Calendar, Settings, MoreHorizontal, Bell, Shield, User, AlertTriangle, Eye, X, Archive } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
@@ -20,7 +21,7 @@ if (typeof window !== 'undefined') {
       Object.keys(localStorage)
         .filter(k => k.startsWith('sfgl-') || k.startsWith('fantasy-golf-'))
         .forEach(k => localStorage.removeItem(k));
-      console.log('[?reset=1] Cleared SFGL localStorage');
+      log('[?reset=1] Cleared SFGL localStorage');
       // Navigate to the URL without ?reset — replace() also reloads
       window.location.replace(window.location.pathname);
     }
@@ -138,7 +139,7 @@ const MORE_MENU_ITEM_STYLE = {
   borderRadius: 7,
   color: white(0.88),
   fontFamily: "'Raleway', system-ui, sans-serif",
-  fontSize: 15,
+  fontSize: fontSize.lg,
   fontWeight: 500,
   letterSpacing: 0.3,
   textAlign: 'left',
@@ -149,10 +150,22 @@ const MORE_MENU_ITEM_STYLE = {
 // Read the current URL hash and return the corresponding valid tab ID, or
 // null if the hash is empty / invalid. Browser hashes include the leading
 // '#' character, which we strip before lookup.
+// A hash may carry a sub-route after a slash — '#rosters/<teamId>' opens that
+// team's roster. Only the first segment names the tab.
+const hashParts = () => {
+  const raw = (window.location.hash || '').replace(/^#/, '').trim();
+  const [tab = '', ...rest] = raw.split('/');
+  return { tab: tab.toLowerCase(), arg: rest.join('/') ? decodeURIComponent(rest.join('/')) : null };
+};
 const getTabFromHash = () => {
   if (typeof window === 'undefined') return null;
-  const raw = (window.location.hash || '').replace(/^#/, '').trim().toLowerCase();
-  return VALID_TAB_IDS.has(raw) ? raw : null;
+  const { tab } = hashParts();
+  return VALID_TAB_IDS.has(tab) ? tab : null;
+};
+const getTeamFromHash = () => {
+  if (typeof window === 'undefined') return null;
+  const { tab, arg } = hashParts();
+  return tab === 'rosters' ? arg : null;
 };
 
 // How long a rostered player's headshot lookup is considered fresh. Also the
@@ -207,7 +220,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
   // The hashchange listener still treats empty hash as 'standings'.
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const current = (window.location.hash || '').replace(/^#/, '').toLowerCase();
+    const current = hashParts().tab;
     if (activeTab === 'standings') {
       // Strip the hash for the default tab — cosmetic, keeps URLs clean.
       // Use pushState so back/forward still navigates between tabs
@@ -242,6 +255,8 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handler = () => {
+      const deepTeam = getTeamFromHash();
+      if (deepTeam) setSelectedTeam(deepTeam);
       const next = getTabFromHash() || 'standings';
       // Only update if it actually differs — prevents an infinite loop with
       // the writer effect above. React would no-op anyway but skipping the
@@ -252,7 +267,8 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
     return () => window.removeEventListener('hashchange', handler);
   }, []);
 
-  const [selectedTeam,          setSelectedTeam]          = useState(null);
+  // Seeded from '#rosters/<teamId>' so a pushed or shared link lands on that team.
+  const [selectedTeam,          setSelectedTeam]          = useState(() => getTeamFromHash());
   const [isCommissioner,        setIsCommissioner]        = useState(false);
   // Active commish mode — the gold edit state. Turned on by opening the Commish
   // tab (see the effect below) and off by the chip in the header; there is no
@@ -277,9 +293,24 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
   // The More menu closes on a tap outside via a transparent backdrop. A pointer
   // has that escape route; a keyboard had none — the menu items are reachable
   // by Tab, but nothing dismissed the menu without activating one of them.
+  // Menu keyboard pattern: focus lands on the first item on open, arrows/Home/End
+  // move between items, Escape closes and hands focus back to the More button.
+  const moreMenuRef = useRef(null);
+  const moreButtonRef = useRef(null);
   useEffect(() => {
     if (!showMoreMenu) return;
-    const onKey = (e) => { if (e.key === 'Escape') setShowMoreMenu(false); };
+    const items = () => [...(moreMenuRef.current?.querySelectorAll('[role="menuitem"]') || [])];
+    items()[0]?.focus();
+    const onKey = (e) => {
+      if (e.key === 'Escape') { setShowMoreMenu(false); moreButtonRef.current?.focus(); return; }
+      const list = items();
+      if (!list.length) return;
+      const i = list.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+      else if (e.key === 'Home') { e.preventDefault(); list[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); list[list.length - 1].focus(); }
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [showMoreMenu]);
@@ -380,7 +411,17 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
   // loggedInTeamId is the immutable edit-permission key (uid -> team); it is
   // never derived from the editable owner string, so a rename can't lock anyone
   // out of their own lineup.
-  useEffect(() => subscribeClaims(setClaims), []);
+  // Guests cannot read team_claims (it carries managers' emails — see
+  // firestore.rules) and own no team anyway, so they skip the subscription and
+  // start from an empty map. Everyone else gets an error state with a retry if
+  // the listener fails, instead of an endless splash screen.
+  const [claimsError, setClaimsError] = useState(false);
+  const [claimsAttempt, setClaimsAttempt] = useState(0);
+  useEffect(() => {
+    if (isGuest) { setClaims({}); return undefined; }
+    setClaimsError(false);
+    return subscribeClaims(setClaims, () => setClaimsError(true));
+  }, [isGuest, claimsAttempt]);
 
   useEffect(() => {
     if (claims === null) return;                       // wait for first snapshot
@@ -438,11 +479,11 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
         // back with nothing, so asking the device's Firestore cache again would
         // just return the same nothing.
         if (tournaments.length === 0) {
-          console.log('[App] tournaments empty after load — recovering from Firebase');
+          log('[App] tournaments empty after load — recovering from Firebase');
           const remote = await tournamentsApi.getAll({ fromServer: true });
           if (cancelled) return;
           if (remote?.length > 0) {
-            console.log(`[App] recovered ${remote.length} tournaments from Firebase`);
+            log(`[App] recovered ${remote.length} tournaments from Firebase`);
             setTournaments(remote);
           } else {
             console.warn('[App] Firebase tournaments fetch returned empty — data may be missing');
@@ -601,9 +642,9 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
             const nextMs = Math.min(...toFetch
               .filter(n => !(n in data.results))
               .map(n => headshotRetryDelay(fetchAttemptsRef.current.get(n)?.misses)));
-            console.log(`✓ Auto-fetched ${found} headshot IDs, ${notFound} not found (next retry in ${Math.round(nextMs / 1000)}s)`);
+            log(`✓ Auto-fetched ${found} headshot IDs, ${notFound} not found (next retry in ${Math.round(nextMs / 1000)}s)`);
           } else {
-            console.log(`✓ Auto-fetched ${found} headshot IDs`);
+            log(`✓ Auto-fetched ${found} headshot IDs`);
           }
           // Persist to player documents for future loads — but ONLY the ids
           // that actually changed (see changedHeadshotIds). Trigger 1 re-runs
@@ -733,6 +774,21 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
     // now-signed-out user back to a safe public tab.
     setActiveTab(prev => (prev === 'admin' ? 'standings' : prev));
   };
+
+  if (claims === null && claimsError) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, textAlign: 'center', background: colors.pageBg, fontFamily: fonts.sans }}>
+        <div style={{ fontSize: fontSize.xl, fontWeight: 600, letterSpacing: 5, color: white(0.93) }}>SFGL</div>
+        <div style={{ fontSize: fontSize.md, color: colors.textSecondary, maxWidth: 320, lineHeight: 1.5 }}>
+          Couldn’t load your account. Check your connection and try again.
+        </div>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button onClick={() => setClaimsAttempt(n => n + 1)} style={{ ...theme.btnSecondary, padding: '10px 18px' }}>Try again</button>
+          <button onClick={handleLogout} style={{ ...theme.btnSecondary, padding: '10px 18px' }}>Sign out</button>
+        </div>
+      </div>
+    );
+  }
 
   if (loading || claims === null) {
     return <LoadingScreen />;
@@ -992,7 +1048,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
 
         <ErrorBoundary key={activeTab} tabName={activeTab}>
           {activeTab === 'standings' && (
-            <StandingsView teams={resolvedTeams} tournaments={safeTournaments} transactions={safeTransactions} />
+            <StandingsView teams={resolvedTeams} tournaments={safeTournaments} transactions={safeTransactions} onSelectTeam={(id) => { setSelectedTeam(id); setActiveTab('rosters'); }} />
           )}
           {activeTab === 'rosters' && (
             <RostersView
@@ -1214,6 +1270,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
             <button
               className="sfgl-tab"
               onClick={() => setShowMoreMenu(v => !v)}
+              ref={moreButtonRef}
               aria-haspopup="menu"
               aria-expanded={showMoreMenu}
               aria-label="More options"
@@ -1229,7 +1286,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
                 minHeight: 48,
                 background: 'transparent',
                 borderRadius: 6,
-                color: showMoreMenu ? white(0.98) : white(0.55),
+                color: (showMoreMenu || activeTab === 'archive') ? white(0.98) : white(0.55),
                 cursor: 'pointer',
                 transition: 'color 0.18s',
               }}
@@ -1255,14 +1312,15 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
             aria-hidden="true"
           />
           <div
+            ref={moreMenuRef}
             role="menu"
             style={{
               position: 'fixed',
-              bottom: 'calc(76px + env(safe-area-inset-bottom))',
+              bottom: 'calc(var(--sfgl-nav-h, 76px) + 6px)',
               right: 'max(8px, calc((100vw - 600px) / 2 + 8px))',
               zIndex: 60,
               minWidth: 210,
-              background: 'rgba(12, 24, 48, 0.98)',
+              background: colors.shellBg,
               backdropFilter: 'blur(12px)',
               WebkitBackdropFilter: 'blur(12px)',
               border: `1px solid ${brass(0.22)}`,
@@ -1341,7 +1399,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
                 style={{ ...MORE_MENU_ITEM_STYLE, color: activeTab === 'admin' ? colors.textGold : MORE_MENU_ITEM_STYLE.color }}
               >
                 <Shield style={{ width: 18, height: 18, opacity: 0.85 }} />
-                <span>Admin</span>
+                <span>Commish</span>
               </button>
             )}
           </div>

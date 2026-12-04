@@ -92,9 +92,9 @@ export const colors = {
 
   // Text
   textPrimary:   white(0.9),
-  textSecondary: white(0.4),
-  textMuted:     white(0.32),   // bumped from 0.2 — em-dashes / empty-state were near-invisible in sunlight
-  textLabel:     white(0.25),
+  textSecondary: white(0.62),   // 0.4 measured ~3.7:1 on pageBg; 0.62 clears WCAG AA 4.5:1
+  textMuted:     white(0.55),   // was 0.32 (~2.9:1); 0.55 clears 4.5:1 on pageBg
+  textLabel:     white(0.5),    // was 0.25 (~2.2:1); 0.5 is the floor that clears 4.5:1 on pageBg
   textGold:      '#f5c518',
   textGoldDim:   gold(0.45),
 

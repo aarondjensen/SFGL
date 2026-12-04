@@ -3,6 +3,7 @@ import { theme, colors, fonts, fontSize, rowHoverHandlers, SWINGS, SWING_COLORS,
 import { getSegmentForTournament } from '../utils';
 import { getSeasonEarningsByTeam, getSwingEarningsByTeam } from '../utils/sharedHelpers';
 import { TeamName } from '../components/TeamName';
+import { activatable } from '../utils/a11y';
 
 // Row height comes from the .sfgl-row-hero class in app-global.css
 // (56px desktop / 52px mobile, single-line content).
@@ -137,6 +138,7 @@ const StandingsCard = ({
   showSwingWinner,       // when truthy, top row gets the trophy treatment
   emptyState,            // optional: render this instead of the table when no rows
   emphasis,              // 'primary' for the Season card (gold accent), undefined otherwise
+  onSelectTeam,          // optional: tapping a team opens its roster
 }) => {
   const leaderEarnings = rows[0]?.earnings || 0;
 
@@ -188,11 +190,14 @@ const StandingsCard = ({
             <col style={{ width: 120 }} />  {/* Total / Behind earnings — wide enough for $XX.XXXM */}
           </colgroup>
           <tbody>
-            {rows.map((team, index) => {
+            {rows.map((team) => {
               const earnings = team.earnings || 0;
               const behind   = leaderEarnings - earnings;
-              const position = index + 1;
-              const isTop    = position === 1;
+              // Ties share a position (rows are already sorted descending), so
+              // three teams on $0 early in the season don't read as 1st/2nd/3rd.
+              const position = rows.findIndex(r => (r.earnings || 0) === earnings) + 1;
+              // No gold "leader" styling until someone has actually earned something.
+              const isTop    = position === 1 && earnings > 0;
               const isWinner = showSwingWinner && isTop;
               const rowBg    = isWinner
                 ? getSwingColorAt(accentColor, 0.08)
@@ -220,10 +225,13 @@ const StandingsCard = ({
                       (the row simply grows taller), and also stops longer names
                       from truncating for normal-font users. */}
                   <td style={{ ...theme.tableCell, paddingLeft: 4, paddingRight: 4, verticalAlign: 'middle' }}>
-                    <div style={{
+                    <div
+                      {...(onSelectTeam ? activatable(() => onSelectTeam(team.id), { label: `View ${team.name} roster` }) : {})}
+                      style={{
                       ...theme.bodyText,
                       fontSize: fontSize.lg,
                       fontFamily: fonts.serif,
+                      cursor: onSelectTeam ? 'pointer' : undefined,
                       color: isWinner ? getSwingColorAt(accentColor, 1) : colors.textPrimary,
                       whiteSpace: 'normal',
                       overflowWrap: 'anywhere',
@@ -301,7 +309,7 @@ const StandingsCard = ({
 };
 
 // ── StandingsView — composes the two cards ─────────────────────────────────
-export const StandingsView = ({ teams, tournaments = [], transactions = [] }) => {
+export const StandingsView = ({ teams, tournaments = [], transactions = [], onSelectTeam }) => {
   const [overallMetric, setOverallMetric] = useState('total');
   const [swingMetric,   setSwingMetric]   = useState('total');
 
@@ -461,7 +469,7 @@ export const StandingsView = ({ teams, tournaments = [], transactions = [] }) =>
           </span>
           {/* Chevron — tiny down-arrow indicating dropdown affordance */}
           <span aria-hidden="true" style={{
-            fontSize: 9,
+            fontSize: fontSize.xs,
             color: swingAccent,
             opacity: 0.65,
             lineHeight: 1,
@@ -542,6 +550,7 @@ export const StandingsView = ({ teams, tournaments = [], transactions = [] }) =>
         rows={overallRows}
         metric={overallMetric}
         setMetric={setOverallMetric}
+        onSelectTeam={onSelectTeam}
         emphasis="primary"
       />
 
@@ -551,6 +560,7 @@ export const StandingsView = ({ teams, tournaments = [], transactions = [] }) =>
         rows={swingRows}
         metric={swingMetric}
         setMetric={setSwingMetric}
+        onSelectTeam={onSelectTeam}
         accentColor={selectedSwing}
         showSwingWinner={swingIsComplete}
         emptyState={swingsWithResults.length === 0

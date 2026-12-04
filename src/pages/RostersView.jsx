@@ -523,7 +523,9 @@ export const RostersView = ({
   useEffect(() => {
     if (teams.length === 0) return;
     const userTeam = loggedInTeamId ? teams.find(t => t.id === loggedInTeamId) : null;
-    if (loggedInTeamId && loggedInTeamId !== prevLoggedInTeamId.current && userTeam) {
+    // `!selectedTeam`: a team already chosen — from a #rosters/<id> link or a tap
+    // on Standings — must not be overridden by the sign-in jump.
+    if (loggedInTeamId && loggedInTeamId !== prevLoggedInTeamId.current && userTeam && !selectedTeam) {
       // User just signed in / their claim resolved — jump to their team
       setSelectedTeam(userTeam.id);
     } else if (!selectedTeam) {
@@ -653,7 +655,7 @@ export const RostersView = ({
 
       // If they tapped a player who's currently a starter, move them out of
       // starters and into the backup slot. (Avoids a player being in both.)
-      const newTeams = teams.map(t => {
+      const newTeams = (prev) => prev.map(t => {
         if (t.id !== team.id) return t;
         return {
           ...t,
@@ -676,7 +678,7 @@ export const RostersView = ({
 
     // Case 1: Player IS a starter — remove from lineup.
     if (isInLineup) {
-      const newTeams = teams.map(t =>
+      const newTeams = (prev) => prev.map(t =>
         t.id !== team.id ? t : { ...t, lineup: t.lineup.filter(p => p !== player.name) }
       );
       updateTeams(newTeams);
@@ -686,7 +688,7 @@ export const RostersView = ({
 
     // Case 2: Player IS the backup — clear backup.
     if (isBackup) {
-      const newTeams = teams.map(t =>
+      const newTeams = (prev) => prev.map(t =>
         t.id !== team.id ? t : { ...t, backup: null }
       );
       updateTeams(newTeams);
@@ -726,7 +728,7 @@ export const RostersView = ({
         // them, which happens via team.lineup → covered by the starter path.
         // The field warning DOES apply — an out-of-field backup is no cover.
         if (!(await confirmOutOfField(player, 'backup'))) return;
-        const newTeams = teams.map(t =>
+        const newTeams = (prev) => prev.map(t =>
           t.id !== team.id ? t : { ...t, backup: player.name }
         );
         updateTeams(newTeams);
@@ -746,7 +748,7 @@ export const RostersView = ({
     // rather than a hard block.
     if (!(await confirmOutOfField(player, 'starter'))) return;
 
-    const newTeams = teams.map(t =>
+    const newTeams = (prev) => prev.map(t =>
       t.id !== team.id ? t : { ...t, lineup: [...(t.lineup || []), player.name] }
     );
     updateTeams(newTeams);
@@ -754,7 +756,7 @@ export const RostersView = ({
     // `activeTournament` was listed here but is never read in this callback —
     // it only forced needless re-creation on every tournament-object identity
     // change (and blocked the React compiler from preserving the memo).
-  }, [team, teams, updateTeams, dialog, currentRoster, LINEUP_SIZE, limitedStatus, pickingBackup, backupAllowed, confirmOutOfField]);
+  }, [team, updateTeams, dialog, currentRoster, LINEUP_SIZE, limitedStatus, pickingBackup, backupAllowed, confirmOutOfField]);
 
 
   const pendingWaivers = useMemo(() => {
@@ -1006,7 +1008,7 @@ export const RostersView = ({
           // Guard: discard live data if it's from a different tournament
           const liveTournament = data.tournamentName || data.eventName || '';
           if (liveTournament && !fuzzyMatch(liveTournament, activeTournament.name)) {
-            console.log(`[Rosters] Live data is for "${liveTournament}" but active tournament is "${activeTournament.name}" — skipping`);
+            console.debug(`[Rosters] Live data is for "${liveTournament}" but active tournament is "${activeTournament.name}" — skipping`);
             setLiveData(null);
             return;
           }
@@ -1015,10 +1017,24 @@ export const RostersView = ({
         .catch(() => {});
     };
 
+    // Pause while the tab is hidden and refetch on return — same pattern as
+    // TournamentsView, so a backgrounded phone isn't polling every 5 minutes.
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (interval) { clearInterval(interval); interval = null; }
+      } else {
+        fetchLive();
+        if (!interval) interval = setInterval(fetchLive, 5 * 60 * 1000);
+      }
+    };
     fetchLive();
-    // Poll every 5 min if tournament is in progress
-    interval = setInterval(fetchLive, 5 * 60 * 1000);
-    return () => { cancelled = true; clearInterval(interval); };
+    if (document.visibilityState !== 'hidden') interval = setInterval(fetchLive, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      if (interval) clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [activeTournament?.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Leaderboard row lookup, keyed by player identity. Built once per poll
@@ -1288,7 +1304,7 @@ export const RostersView = ({
                   // of those recomputes from the same `teams` closure, so in a
                   // single tick every removal but the last is discarded.
                   const gone = new Set(outOfStartsStarters.map(p => p.name));
-                  updateTeams(teams.map(t =>
+                  updateTeams(prev => prev.map(t =>
                     t.id !== team.id ? t : { ...t, lineup: (t.lineup || []).filter(n => !gone.has(n)) }
                   ));
                   dialog.showToast(

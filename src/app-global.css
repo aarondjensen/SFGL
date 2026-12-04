@@ -31,6 +31,10 @@ html, body {
   padding: 0;
   min-height: 100vh;
   background: #111d2e;
+  /* PullToRefresh implements its own gesture; without this the browser's
+     native pull-to-refresh / rubber-band fires alongside it on Android and in
+     the Capacitor WebView. */
+  overscroll-behavior-y: none;
 }
 
 body {
