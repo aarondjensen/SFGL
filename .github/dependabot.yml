@@ -1,24 +1,13 @@
-# Weekly, grouped dependency PRs. A blanket `npm update` was tried during the
-# audit and it broke lint (new react-hooks rules), added a bundle warning and
-# failed two guards — so bumps arrive as reviewable batches that CI vets, not as
-# one unreviewed sweep.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
-    schedule:
-      interval: weekly
+    schedule: { interval: weekly }
     open-pull-requests-limit: 5
     groups:
-      capacitor:
-        patterns: ['@capacitor/*', '@capacitor-firebase/*']
-      firebase:
-        patterns: ['firebase', 'firebase-admin']
-      react:
-        patterns: ['react', 'react-dom', '@types/react', '@types/react-dom']
-      tooling:
-        patterns: ['eslint*', '@eslint/*', 'typescript*', 'vite', '@vitejs/*', 'globals']
+      firebase: { patterns: ['firebase*', '@firebase/*', '@capacitor-firebase/*'] }
+      capacitor: { patterns: ['@capacitor/*'] }
+      eslint: { patterns: ['eslint*', '@eslint/*', 'typescript-eslint', 'globals'] }
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: monthly
+    schedule: { interval: monthly }

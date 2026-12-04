@@ -29,3 +29,8 @@ jobs:
             echo '::error::build emitted warnings'; exit 1
           fi
       - run: npm test
+      # Advisory: surfaces known-vulnerable dependencies without blocking a
+      # deploy on an upstream advisory nobody here can fix today.
+      - name: Dependency audit (non-blocking)
+        run: npm audit --omit=dev --audit-level=high || true
+        continue-on-error: true
