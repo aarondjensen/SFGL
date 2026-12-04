@@ -261,21 +261,7 @@ const normalize = (raw) => {
   };
 };
 
-export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=86400');
-  if (req.method === 'OPTIONS') return res.status(200).end();
-
-  const seasonParam = String(req.query?.season || '').trim();
-  const season = parseInt(seasonParam, 10);
-  if (!seasonParam || isNaN(season) || season < 2000 || season > 2100) {
-    return res.status(400).json({
-      error: 'invalid season',
-      details: 'Pass ?season=YYYY (e.g. ?season=2027). Must be a 4-digit year.',
-    });
-  }
-
+async function scrapeSchedule(season) {
   // Best-guess URL. PGA Tour seems to support ?season= but we'll fall back to
   // the bare URL if needed.
   const urlsToTry = [
@@ -309,33 +295,33 @@ export default async function handler(req, res) {
   }
 
   if (!nd) {
-    return res.status(502).json({
+    return { status: 502, body: {
       error: 'unable to fetch PGA Tour schedule',
       details: 'Tried multiple URLs; none returned a parseable __NEXT_DATA__.',
       warnings,
-    });
+    } };
   }
 
   const queries = nd.props?.pageProps?.dehydratedState?.queries || [];
   const scheduleQ = findScheduleQuery(queries);
 
   if (!scheduleQ) {
-    return res.status(502).json({
+    return { status: 502, body: {
       error: 'schedule data not found in page',
       details: 'No query in dehydratedState matched expected keys (scheduleTournaments / schedule / tournaments). PGA Tour may have changed their data shape.',
       queryKeys: queries.map(q => Array.isArray(q.queryKey) ? q.queryKey[0] : '?').slice(0, 20),
       warnings,
-    });
+    } };
   }
 
   const flat = flattenSchedule(scheduleQ.data);
   if (flat.length === 0) {
-    return res.status(502).json({
+    return { status: 502, body: {
       error: 'schedule was found but empty after flattening',
       details: 'PGA Tour returned a schedule object but no tournaments could be extracted. They may not have published the requested season yet.',
       sample: JSON.stringify(scheduleQ.data).slice(0, 500),
       warnings,
-    });
+    } };
   }
 
   // Filter to PGA Tour events + normalize
@@ -358,12 +344,94 @@ export default async function handler(req, res) {
   if (missingCourses > 0) warnings.push(`${missingCourses} tournament(s) missing course names`);
   if (missingLocations > 0) warnings.push(`${missingLocations} tournament(s) missing location`);
 
-  return res.status(200).json({
+  return { status: 200, body: {
     season,
     source: usedUrl,
     queryKey: scheduleQ.key,
     count: normalized.length,
     tournaments: normalized,
+    warnings,
+  } };
+}
+
+const normName = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+// The shared golf data service (same one Green Jacket Pool and Fantasy Hackers use).
+// Authoritative for names, dates and tiers; it has no course/location/purse, so those
+// are filled in below from the pgatour.com scrape when that scrape works.
+const GOLF_DATA_URL = process.env.GOLF_DATA_URL || 'https://golf-data-chi.vercel.app';
+
+async function fromService(season) {
+  const r = await fetch(`${GOLF_DATA_URL}/api/v1/schedule?season=${season}`, { signal: AbortSignal.timeout(12000) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = await r.json();
+  if (!Array.isArray(j.tournaments) || j.tournaments.length === 0) throw new Error('no tournaments');
+  return j;
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=86400');
+  if (req.method === 'OPTIONS') return res.status(200).end();
+
+  const seasonParam = String(req.query?.season || '').trim();
+  const season = parseInt(seasonParam, 10);
+  if (!seasonParam || isNaN(season) || season < 2000 || season > 2100) {
+    return res.status(400).json({
+      error: 'invalid season',
+      details: 'Pass ?season=YYYY (e.g. ?season=2027). Must be a 4-digit year.',
+    });
+  }
+
+  let svc = null;
+  let svcError = null;
+  try { svc = await fromService(season); } catch (e) { svcError = e.message; }
+
+  let scraped;
+  try { scraped = await scrapeSchedule(season); }
+  catch (e) { scraped = { status: 502, body: { error: 'scrape failed', details: e.message, warnings: [] } }; }
+
+  // Service down: behave exactly as before this change.
+  if (!svc) {
+    const body = scraped.body;
+    if (scraped.status === 200) body.warnings = [...(body.warnings || []), `shared golf-data service unavailable (${svcError}); used pgatour.com scrape`];
+    return res.status(scraped.status).json(body);
+  }
+
+  const extra = new Map();
+  if (scraped.status === 200) for (const t of scraped.body.tournaments || []) extra.set(normName(t.name), t);
+
+  const warnings = [...(svc.warnings || [])];
+  if (scraped.status !== 200) warnings.push('course/location/purse not filled in: pgatour.com scrape unavailable');
+
+  const tournaments = svc.tournaments.map((t) => {
+    const x = extra.get(normName(t.name)) || {};
+    const startDate = t.startDate || null;
+    const endDate = t.endDate || null;
+    return {
+      name: t.name,
+      startDate,
+      endDate,
+      dates: formatDateRange(startDate, endDate),
+      location: x.location || t.location || null,
+      course: x.course || t.course || null,
+      tournamentId: x.tournamentId || t.pgaTourId || null,
+      espnEventId: t.espnEventId || null,
+      tourCode: x.tourCode || null,
+      purse: typeof x.purse === 'number' ? x.purse : (typeof t.purse === 'number' ? t.purse : null),
+      isSignature: t.tier === 'Signature' || x.isSignature === true,
+      isMajor: t.tier === 'Major' || isMajorByName(t.name),
+      isAlternate: !!t.isAlternate,
+      tier: t.tier || null,
+    };
+  });
+
+  return res.status(200).json({
+    season,
+    source: `golf-data (${svc.source || 'espn'})`,
+    count: tournaments.length,
+    tournaments,
     warnings,
   });
 }
