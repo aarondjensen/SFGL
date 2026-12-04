@@ -8,7 +8,7 @@
 // UPDATE EACH SEASON: swap in recent ESPN event IDs with large fields.
 // Find IDs at: https://www.espn.com/golf/leaderboard?tournamentId=XXXXXXX
 
-import { extractNextData } from './_constants.js';
+import { extractNextData, GOLF_DATA_URL } from './_constants.js';
 import { nameKey } from './_playerNames.js';
 
 const HEADERS = {
@@ -365,10 +365,19 @@ async function fetchEventEntries(eventId) {
   const cached = _eventCache.get(eventId);
   if (cached && Date.now() - cached.fetchedAt < EVENT_CACHE_TTL_MS) return cached.entries;
 
-  const url = `https://site.api.espn.com/apis/site/v2/sports/golf/leaderboard?event=${eventId}`;
-  const resp = await fetch(url, { headers: HEADERS });
-  if (!resp.ok) return cached?.entries || [];
-  const data = await resp.json();
+  // Shared golf-data service first (ESPN JSON, unmodified); direct ESPN as fallback.
+  const urls = [
+    `${GOLF_DATA_URL}/api/v1/leaderboard?event=${eventId}`,
+    `https://site.api.espn.com/apis/site/v2/sports/golf/leaderboard?event=${eventId}`,
+  ];
+  let data = null;
+  for (const url of urls) {
+    try {
+      const resp = await fetch(url, { headers: HEADERS });
+      if (resp.ok) { data = await resp.json(); break; }
+    } catch { /* try the next source */ }
+  }
+  if (!data) return cached?.entries || [];
   const competitors = data?.events?.[0]?.competitions?.[0]?.competitors || [];
 
   const entries = [];

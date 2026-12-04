@@ -11,7 +11,7 @@ const HEADERS = {
   'Accept-Language': 'en-US,en;q=0.9',
 };
 
-import { extractNextData, nameToSlug } from './_constants.js';
+import { extractNextData, nameToSlug, GOLF_DATA_URL } from './_constants.js';
 import { safeEqual } from './_auth.js';
 import { NameMap, NameSet, resolveAlias } from './_playerNames.js';
 
@@ -578,7 +578,10 @@ async function findESPNEvent(fromOffset = 0, trace = espnTrace(), maxOffset = 14
     // untour-scoped URL is the kind of thing that 404s without anyone noticing
     // because the whole path is wrapped in a swallow. Tour-scoped is tried
     // first and the original second, so this cannot regress a form that works.
+    // The shared golf-data service (same ESPN JSON, unmodified) goes first;
+    // the direct ESPN URLs stay behind it as fallbacks.
     const lbUrls = [
+      `${GOLF_DATA_URL}/api/v1/leaderboard?event=${event.id}`,
       `https://site.api.espn.com/apis/site/v2/sports/golf/pga/leaderboard?event=${event.id}`,
       `https://site.api.espn.com/apis/site/v2/sports/golf/leaderboard?event=${event.id}`,
     ];
