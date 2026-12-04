@@ -10,7 +10,8 @@ const HEADERS = {
   'Referer': 'https://www.pgatour.com/',
 };
 
-import { extractNextData, isPgaTourTournament } from './_constants.js';
+import { extractNextData, isPgaTourTournament, GOLF_DATA_URL } from './_constants.js';
+import { fetchServiceLive } from './_live.js';
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -22,6 +23,11 @@ export default async function handler(req, res) {
   // serve from the CDN, with a 600s stale-while-revalidate window for safety.
   res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=600');
   if (req.method === 'OPTIONS') return res.status(200).end();
+
+  // Shared golf-data service first (ESPN-backed, same response shape). Anything unusable
+  // falls through to the pgatour.com scrape below, exactly as it ran before.
+  const viaService = await fetchServiceLive(GOLF_DATA_URL);
+  if (viaService) return res.status(200).json(viaService);
 
   try {
     const resp = await fetch('https://www.pgatour.com/leaderboard', { headers: HEADERS });
