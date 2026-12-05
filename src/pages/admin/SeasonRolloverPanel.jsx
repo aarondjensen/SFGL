@@ -556,6 +556,12 @@ export const SeasonRolloverPanel = ({
             once nothing is left to process for {SEASON}.
           </li>
           <li>
+            Regenerate the app icon with <code>python3 scripts/generate-season-icons.py</code>{' '}
+            (the year is baked into the PNGs, so it does not follow <code>SEASON</code>) and
+            deploy it in the same change. <code>scripts/test-hardening.mjs</code> fails if the
+            two disagree.
+          </li>
+          <li>
             Update <code>LIV_GOLF_ROSTER</code> in <code>src/constants/index.js</code> for
             the new LIV season, then re-run the OWGR sync from Data Sync.
           </li>

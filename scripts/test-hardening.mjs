@@ -28,6 +28,15 @@ await t('static assets carry no hardcoded year', () => {
   }
 });
 
+await t('app icon year matches SEASON', () => {
+  // The year is baked into the icon PNGs, so unlike the page title it can't
+  // follow SEASON at build time. generate-season-icons.py stamps it into the
+  // SVG <title>; bumping SEASON without re-running it fails here.
+  const season = /export const SEASON = (\d{4});/.exec(read('api/_league.js'))[1];
+  const iconYear = /<title>SFGL (\d{4})<\/title>/.exec(read('public/favicon/favicon.svg'))?.[1];
+  assert.equal(iconYear, season, `icon says ${iconYear}, SEASON is ${season} — run scripts/generate-season-icons.py ${season}`);
+});
+
 await t('manifest icons declare any and maskable separately', () => {
   const { icons } = JSON.parse(read('public/favicon/site.webmanifest'));
   assert.ok(icons.every((i) => i.purpose === 'any' || i.purpose === 'maskable'));
