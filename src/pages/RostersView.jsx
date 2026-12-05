@@ -1952,7 +1952,7 @@ export const RostersView = ({
             subtitle={`${st.used} of ${st.max} starts used`}
             accent={st.remaining === 0 ? red(0.9) : gold(0.9)}
           >
-            <div style={{ fontFamily: fonts.sans, fontSize: fontSize.sm, color: colors.textPrimary }}>
+            <div style={{ fontFamily: fonts.sans, fontSize: fontSize.sm, color: colors.textPrimary, padding: '0 16px' }}>
               {ledger.length === 0 && (
                 <div style={{ color: colors.textMuted, padding: '6px 0' }}>
                   No starts recorded yet this season.
@@ -1964,9 +1964,11 @@ export const RostersView = ({
                   <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {e.tournament}
                   </span>
-                  <span style={{ color: e.source === 'locked' ? gold(0.9) : colors.textMuted, fontSize: fontSize.xs }}>
-                    {e.source === 'locked' ? 'lineup locked' : 'played'}
-                  </span>
+                  {/* Only the lineup-frozen-at-lock case is labelled: "played" was
+                      true of every other row, so it carried no information. */}
+                  {e.source === 'locked' && (
+                    <span style={{ color: gold(0.9), fontSize: fontSize.xs }}>lineup locked</span>
+                  )}
                 </div>
               ))}
               {inLineup && !st.outOfStarts && (
@@ -1976,12 +1978,16 @@ export const RostersView = ({
                   <span style={{ color: greenMuted(0.9), fontSize: fontSize.xs }}>in your lineup</span>
                 </div>
               )}
-              <div style={{ ...row, marginTop: 8, fontWeight: 700 }}>
-                <span>{inLineup && !st.outOfStarts ? 'Used after this week' : 'Used'}</span>
-                <span style={{ color: st.remaining === 0 ? red(0.9) : colors.textPrimary }}>
-                  {st.projected} of {st.max}
-                </span>
-              </div>
+              {/* The plain "Used x of y" total repeats the subtitle; only the
+                  projection for this week's lineup adds something. */}
+              {inLineup && !st.outOfStarts && (
+                <div style={{ ...row, marginTop: 8, fontWeight: 700 }}>
+                  <span>Used after this week</span>
+                  <span style={{ color: st.remaining === 0 ? red(0.9) : colors.textPrimary }}>
+                    {st.projected} of {st.max}
+                  </span>
+                </div>
+              )}
               {st.outOfStarts && (
                 <div style={{ color: red(0.9), fontSize: fontSize.xs, paddingTop: 4 }}>
                   Out of starts — cannot be put in a starting lineup.
