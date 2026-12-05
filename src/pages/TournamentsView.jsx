@@ -93,7 +93,7 @@ const PlayerSlotGrid = ({ players, showEarnings, showLive }) => {
         <span style={{
           ...theme.statNum, fontSize: fontSize.sm,
           color: amt > 0 ? colors.earningsGreen : colors.textMuted,
-          flexShrink: 0, fontFamily: fonts.mono,
+          flexShrink: 0, fontFamily: fonts.mono, marginLeft: 'auto',
         }}>
           ${amt.toLocaleString()}
         </span>
@@ -117,7 +117,11 @@ const PlayerSlotGrid = ({ players, showEarnings, showLive }) => {
     <div style={{
       marginLeft: 22,
       display: 'grid',
-      gridTemplateColumns: '1fr 1fr',
+      // Completed results are one column: a name, up to three round-leader
+      // badges and a seven-figure payout don't fit a half-width cell, and the
+      // name was the only part that could give way. Live/upcoming carry less
+      // per row, so they keep the compact two-column grid.
+      gridTemplateColumns: showEarnings ? '1fr' : '1fr 1fr',
       columnGap: 14,
       rowGap: 2,
     }}>
@@ -133,7 +137,7 @@ const PlayerSlotGrid = ({ players, showEarnings, showLive }) => {
           }} />
           {/* Name (+ mulligan flag) */}
           <span style={{
-            flex: 1, minWidth: 0,
+            flex: showEarnings ? '0 1 auto' : 1, minWidth: 0,
             whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
             fontSize: fontSize.sm,
             color: playerNameColor(p, showEarnings),
@@ -147,9 +151,7 @@ const PlayerSlotGrid = ({ players, showEarnings, showLive }) => {
               }}>🚨</span>
             )}
           </span>
-          {/* Score / position / earnings */}
-          {renderScore(p)}
-          {/* Round-leader badges (completed only) — appended after score */}
+          {/* Round-leader badges (completed only) — sit beside the name; the payout is right-aligned after them */}
           {showEarnings && p.roundsLed?.length > 0 && (
             <span style={{ display: 'inline-flex', gap: 2, flexShrink: 0 }}>
               {p.roundsLed.map((rl, ri) => (
@@ -162,6 +164,8 @@ const PlayerSlotGrid = ({ players, showEarnings, showLive }) => {
               ))}
             </span>
           )}
+          {/* Score / position / earnings */}
+          {renderScore(p)}
         </div>
       ))}
     </div>
