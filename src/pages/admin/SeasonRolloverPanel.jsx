@@ -102,11 +102,14 @@ export const SeasonRolloverPanel = ({
   // board is stored, so there is no stale snapshot to migrate.
   const [rounds, setRounds] = useState(null);
   const [limitedRounds, setLimitedRounds] = useState(null);
+  const [pickSeconds, setPickSeconds] = useState(null);
 
   const rosterLimit = settings?.rosterLimit ?? 13;
   const suggestedRounds = defaultDraftRounds({ rosterLimit });
   const effRounds = rounds ?? draft.state?.rounds ?? suggestedRounds;
   const effLimitedRounds = limitedRounds ?? draft.state?.limitedRounds ?? DEFAULT_LIMITED_ROUNDS;
+  // 0 = no pick clock. Display only; nothing is forced when it runs out.
+  const effPickSeconds = pickSeconds ?? draft.state?.pickSeconds ?? 0;
 
   const standings = useMemo(
     () => seasonStandings({ teams, tournaments }),
@@ -335,7 +338,9 @@ export const SeasonRolloverPanel = ({
       orderTeamIds: effOrder,
       rounds: effRounds,
       limitedRounds: effLimitedRounds,
+      pickSeconds: Math.max(0, Math.min(600, Math.trunc(Number(effPickSeconds) || 0))),
     });
+    setPickSeconds(null);
     setOrderDraft(null);
     setRounds(null);
     setLimitedRounds(null);
@@ -661,6 +666,20 @@ export const SeasonRolloverPanel = ({
               onChange={e => setLimitedRounds(Number(e.target.value))}
               style={{ ...M.input, width: '100%', boxSizing: 'border-box' }}
             />
+          </div>
+        </div>
+        <div style={{ marginBottom: 8 }}>
+          <label style={S.lbl} htmlFor="sfgl-pick-seconds">Seconds per pick (0 = no clock)</label>
+          <input
+            id="sfgl-pick-seconds"
+            type="number" min="0" max="600" step="5"
+            value={effPickSeconds}
+            onChange={e => setPickSeconds(Number(e.target.value))}
+            style={{ ...M.input, width: '100%', boxSizing: 'border-box' }}
+          />
+          <div style={{ fontFamily: fonts.sans, fontSize: fontSize.caption, color: colors.textGoldDim, marginTop: 4 }}>
+            Managers see a countdown on the pick. It is a guide only — nothing is picked
+            automatically when it runs out.
           </div>
         </div>
         <div style={{ fontFamily: fonts.sans, fontSize: fontSize.caption, color: colors.textGoldDim, marginBottom: 8 }}>

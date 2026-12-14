@@ -45,25 +45,49 @@ import { activatable } from '../utils/a11y';
 import { TeamName } from '../components/TeamName';
 import { playersApi } from '../api/firebase';
 import { NameSet } from '../../api/_playerNames.js';
-import { pickLabel, picksForTeam, pickByOverall, draftedPlayerAttrs, registryLookup, DRAFT_STATUS } from '../../api/_draft.js';
+import {
+  pickLabel, picksForTeam, pickByOverall, draftedPlayerAttrs, registryLookup, DRAFT_STATUS,
+  pickClock, formatPickClock, nextQueued,
+} from '../../api/_draft.js';
+import { useDraftQueue } from '../hooks/useDraftQueue';
 import { formatETDateTime, formatCountdown } from '../../api/_league.js';
 
 const TABS = [
   ['board',   'Board'],
   ['players', 'Players'],
+  ['queue',   'Queue'],
+  ['team',    'Team'],
   ['trades',  'Trades'],
 ];
+
+// Queue and Team belong to a manager's own team; the commissioner, who has no
+// team of their own in this room, gets the other three.
+const tabsFor = (hasTeam) => TABS.filter(([id]) => hasTeam || (id !== 'queue' && id !== 'team'));
+
+// Pool filters: a ceiling on world ranking, or the unranked tail.
+const TIERS = [
+  ['all', 'All'], ['50', 'Top 50'], ['100', 'Top 100'], ['unranked', 'Unranked'],
+];
+const SORTS = [['rank', 'World rank'], ['name', 'A–Z']];
+
+const chipStyle = (active) => ({
+  padding: '5px 10px', borderRadius: 14, cursor: 'pointer',
+  fontFamily: fonts.sans, fontSize: fontSize.xs, fontWeight: 700, whiteSpace: 'nowrap',
+  background: active ? green(0.14) : white(0.04),
+  border: `1px solid ${active ? green(0.5) : white(0.12)}`,
+  color: active ? colors.textPrimary : colors.textMuted,
+});
 
 // A limited-round pick is worth a star, so the board and the confirm button
 // both say so. Colours match the roster tiers: gold limited, steel unlimited.
 const tierColor = (limited) => (limited ? colors.textGold : steel(0.9));
 
-const TabBar = ({ value, onChange }) => (
+const TabBar = ({ value, onChange, tabs = TABS }) => (
   <div style={{
     display: 'flex', gap: 2, padding: 3, marginBottom: 12,
     background: white(0.04), border: `1px solid ${white(0.1)}`, borderRadius: 10,
   }}>
-    {TABS.map(([id, label]) => {
+    {tabs.map(([id, label]) => {
       const active = value === id;
       return (
         <button
@@ -71,11 +95,11 @@ const TabBar = ({ value, onChange }) => (
           type="button"
           onClick={() => onChange(id)}
           style={{
-            flex: 1, padding: '7px 0', borderRadius: 8,
+            flex: 1, padding: '7px 0', borderRadius: 8, minWidth: 0,
             background: active ? white(0.08) : 'transparent',
             border: active ? `1px solid ${white(0.18)}` : '1px solid transparent',
             fontFamily: fonts.sans, fontSize: fontSize.caption, fontWeight: 700,
-            letterSpacing: '0.6px', textTransform: 'uppercase',
+            letterSpacing: '0.3px', textTransform: 'uppercase',
             color: active ? colors.textPrimary : colors.textMuted,
             cursor: 'pointer', transition: 'all 0.15s',
           }}
@@ -202,6 +226,7 @@ const PlayersTab = ({
   pool, searchTerm, setSearchTerm, searching,
   selected, setSelected, canPick, onTheClock, onConfirm, submitting, registry,
   limitedRounds, roomOpen = true,
+  sort, setSort, tier, setTier, isQueued, onToggleQueue, canQueue,
 }) => {
   // Prior attributes resolved by player IDENTITY. The pool comes from OWGR and
   // the registry is keyed by the roster spelling, so a bare registry[name]
@@ -228,8 +253,24 @@ const PlayersTab = ({
         onChange={e => setSearchTerm(e.target.value)}
         placeholder="Search the pool…"
         aria-label="Search available players"
-        style={{ ...theme.input, width: '100%', marginBottom: 10, boxSizing: 'border-box' }}
+        style={{ ...theme.input, width: '100%', marginBottom: 8, boxSizing: 'border-box' }}
       />
+
+      <div style={{ display: 'flex', gap: 6, marginBottom: 6, overflowX: 'auto' }} role="group" aria-label="Filter by world ranking">
+        {TIERS.map(([id, label]) => (
+          <button key={id} type="button" onClick={() => setTier(id)} aria-pressed={tier === id} style={chipStyle(tier === id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 10, alignItems: 'center' }} role="group" aria-label="Sort the pool">
+        <span style={{ fontFamily: fonts.sans, fontSize: fontSize.xs, color: colors.textMuted }}>Sort</span>
+        {SORTS.map(([id, label]) => (
+          <button key={id} type="button" onClick={() => setSort(id)} aria-pressed={sort === id} style={chipStyle(sort === id)}>
+            {label}
+          </button>
+        ))}
+      </div>
 
       {selected && (
         <div style={{
@@ -301,7 +342,140 @@ const PlayersTab = ({
           }}>
             {p.worldRank ? `#${p.worldRank}` : '—'}
           </span>
+          {canQueue && (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onToggleQueue(p.name); }}
+              aria-label={isQueued(p.name) ? `Remove ${p.name} from your queue` : `Add ${p.name} to your queue`}
+              aria-pressed={isQueued(p.name)}
+              style={{
+                ...theme.btnIconSmall, flexShrink: 0,
+                color: isQueued(p.name) ? colors.textGold : colors.textMuted,
+              }}
+            >
+              {isQueued(p.name) ? '★' : '☆'}
+            </button>
+          )}
         </div>
+      ))}
+    </div>
+  );
+};
+
+// ── Queue ───────────────────────────────────────────────────────────────────
+const QueueTab = ({ queue, unavailable, canPick, roomOpen, onTheClock, onDraftTop, submitting, onGoPool }) => {
+  const top = nextQueued(queue.queue, unavailable);
+  return (
+    <div>
+      <div style={{ fontFamily: fonts.sans, fontSize: fontSize.sm, color: colors.textSecondary, marginBottom: 10 }}>
+        Star players in the pool to line them up. When you are on the clock, one tap drafts
+        the first player here who is still available. Saved on this device only.
+      </div>
+
+      {top && (
+        <button
+          type="button"
+          onClick={onDraftTop}
+          disabled={!canPick || submitting}
+          style={{
+            ...theme.btnPrimary, width: '100%', marginBottom: 10,
+            opacity: (!canPick || submitting) ? 0.45 : 1,
+            cursor: (!canPick || submitting) ? 'default' : 'pointer',
+          }}
+        >
+          {submitting ? 'Drafting…'
+            : canPick ? `Draft ${top}${onTheClock?.limited ? ' ⭐' : ''}`
+            : roomOpen ? 'Not your pick' : 'The draft room is not open yet'}
+        </button>
+      )}
+
+      {queue.queue.length === 0 && (
+        <div style={theme.emptyState}>
+          Nobody queued yet.{' '}
+          <button type="button" onClick={onGoPool} style={{ ...theme.btnIconSmall, display: 'inline', padding: '2px 8px' }}>
+            Browse the pool
+          </button>
+        </div>
+      )}
+
+      {queue.queue.map((name, i) => {
+        const gone = unavailable.has(name);
+        return (
+          <div
+            key={name}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 8,
+              padding: '8px 10px', marginBottom: 3, borderRadius: 4,
+              background: white(0.025), border: `1px solid ${colors.borderSubtle}`,
+              opacity: gone ? 0.5 : 1,
+            }}
+          >
+            <span style={{ width: 20, fontFamily: fonts.sans, fontSize: fontSize.sm, fontWeight: 700, color: colors.textMuted }}>
+              {i + 1}
+            </span>
+            <span style={{
+              flex: 1, minWidth: 0, fontFamily: fonts.sans, fontSize: fontSize.md, color: colors.textPrimary,
+              textDecoration: gone ? 'line-through' : 'none',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}>
+              {name}
+              {gone && <span style={{ color: colors.textMuted, fontSize: fontSize.xs, marginLeft: 6 }}>taken</span>}
+            </span>
+            <button type="button" onClick={() => queue.move(i, -1)} disabled={i === 0}
+              style={{ ...theme.btnIconSmall, opacity: i === 0 ? 0.3 : 1 }} aria-label={`Move ${name} up`}>↑</button>
+            <button type="button" onClick={() => queue.move(i, 1)} disabled={i === queue.queue.length - 1}
+              style={{ ...theme.btnIconSmall, opacity: i === queue.queue.length - 1 ? 0.3 : 1 }} aria-label={`Move ${name} down`}>↓</button>
+            <button type="button" onClick={() => queue.remove(name)}
+              style={theme.btnIconSmall} aria-label={`Remove ${name} from your queue`}>✕</button>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+// ── Team ────────────────────────────────────────────────────────────────────
+const TeamRow = ({ name, sub, color }) => (
+  <div style={{
+    display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', marginBottom: 3,
+    borderRadius: 4, background: white(0.025), border: `1px solid ${colors.borderSubtle}`,
+  }}>
+    <span style={{ flex: 1, minWidth: 0, fontFamily: fonts.sans, fontSize: fontSize.md, color }}>{name}</span>
+    <span style={{ fontFamily: fonts.sans, fontSize: fontSize.xs, color: colors.textMuted }}>{sub}</span>
+  </div>
+);
+const TeamLabel = ({ children }) => (
+  <div style={{
+    fontFamily: fonts.sans, fontSize: fontSize.xs, fontWeight: 700, letterSpacing: '1.6px',
+    textTransform: 'uppercase', color: colors.textMuted, margin: '12px 0 5px',
+  }}>{children}</div>
+);
+
+const TeamTab = ({ team, order, picks, myTeamId }) => {
+  const made = pickByOverall(picks);
+  const mine = picksForTeam(order, myTeamId);
+  const done = mine.filter(s => made.has(Number(s.overall)));
+  const left = mine.filter(s => !made.has(Number(s.overall)));
+  const kept = team?.roster || [];
+
+  return (
+    <div>
+      <TeamLabel>Keepers · {kept.length}</TeamLabel>
+      {kept.length === 0 && <div style={theme.emptyState}>No keepers.</div>}
+      {kept.map(p => (
+        <TeamRow key={p.name} name={p.name} color={tierColor(p.limited)}
+          sub={p.limited ? `limited${p.stars ? ` · ${'⭐'.repeat(Math.min(p.stars, 3))}` : ''}` : 'unlimited'} />
+      ))}
+      <TeamLabel>Drafted · {done.length}</TeamLabel>
+      {done.length === 0 && <div style={theme.emptyState}>No picks yet.</div>}
+      {done.map(s => (
+        <TeamRow key={s.overall} name={made.get(Number(s.overall))?.player} color={tierColor(s.limited)} sub={pickLabel(s)} />
+      ))}
+      <TeamLabel>Still to come · {left.length}</TeamLabel>
+      {left.length === 0 && <div style={theme.emptyState}>All your picks are in.</div>}
+      {left.map(s => (
+        <TeamRow key={s.overall} name={pickLabel(s)} color={colors.textSecondary}
+          sub={`${s.limited ? 'limited round' : 'unlimited'}${s.teamId !== s.originalTeamId ? ' · traded' : ''}`} />
       ))}
     </div>
   );
@@ -428,6 +602,20 @@ export const DraftModal = ({
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const searchTimer = useRef(null);
+  const [sort, setSort] = useState('rank');
+  const [tier, setTier] = useState('all');
+  const queue = useDraftQueue(season, myTeamId);
+
+  // One-second tick, only while a pick clock is actually showing — a draft
+  // room left open on a phone should not wake every second for nothing.
+  const clockOn = state?.status === DRAFT_STATUS.DRAFTING && Number(state?.pickSeconds) > 0 && isOpen;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!clockOn) return undefined;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [clockOn]);
 
   // Everyone who is off the board: kept players and players already drafted.
   // A NameSet, not a Set of strings — the pool comes from OWGR while keeper
@@ -449,9 +637,14 @@ export const DraftModal = ({
       .filter(p => p.name.includes(' ') && !/^\d+$/.test(p.name.trim()))
       .filter(p => !unavailable.has(p.name))
       .filter(p => !term || p.name.toLowerCase().includes(term))
-      .sort((a, b) => (a.worldRank ?? 9999) - (b.worldRank ?? 9999))
+      .filter(p => (tier === 'all' ? true
+        : tier === 'unranked' ? !p.worldRank
+        : !!p.worldRank && p.worldRank <= Number(tier)))
+      .sort((a, b) => (sort === 'name'
+        ? a.name.localeCompare(b.name)
+        : (a.worldRank ?? 9999) - (b.worldRank ?? 9999)))
       .slice(0, term ? 40 : 100);
-  }, [allPlayers, searchResults, searchTerm, unavailable]);
+  }, [allPlayers, searchResults, searchTerm, unavailable, tier, sort]);
 
   // Fall back to a Firestore search only when the in-memory list — the ~600
   // OWGR-ranked players already loaded — has nothing. The pool is every PGA
@@ -489,6 +682,27 @@ export const DraftModal = ({
   const myNext = myTeamId
     ? picksForTeam(order, myTeamId).find(p => !pickByOverall(picks).has(Number(p.overall)))
     : null;
+
+  const myTeam = myTeamId ? teams.find(t => (t.id || t.name) === myTeamId) : null;
+  const clock = roomOpen && onTheClock ? pickClock({ state, picks, now }) : null;
+  const recent = [...picks]
+    .filter(p => p?.player)
+    .sort((a, b) => Number(b.overall) - Number(a.overall))
+    .slice(0, 3);
+
+  const draftTopOfQueue = async () => {
+    const name = nextQueued(queue.queue, unavailable);
+    if (!name || !onTheClock) return;
+    setBusy(true);
+    try {
+      await onMakePick(onTheClock, name);
+      setTab('board');
+    } catch (err) {
+      dialog.showToast('Error: ' + err.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const confirmPick = async () => {
     if (!selected || !onTheClock) return;
@@ -550,8 +764,22 @@ export const DraftModal = ({
               marginTop: 8, marginBottom: 10, padding: '9px 12px', borderRadius: 4,
               background: green(0.08), border: `1px solid ${green(0.35)}`,
             }}>
-              <div style={{ fontFamily: fonts.sans, fontSize: fontSize.xs, color: colors.textMuted, letterSpacing: '1px', textTransform: 'uppercase' }}>
-                On the clock · {pickLabel(onTheClock)} {onTheClock.limited ? '· limited ⭐' : ''}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                <span style={{ fontFamily: fonts.sans, fontSize: fontSize.xs, color: colors.textMuted, letterSpacing: '1px', textTransform: 'uppercase' }}>
+                  On the clock · {pickLabel(onTheClock)} {onTheClock.limited ? '· limited ⭐' : ''}
+                </span>
+                {clock && (
+                  <span
+                    role="timer"
+                    aria-label={clock.overdue ? 'Pick overdue' : 'Time left on this pick'}
+                    style={{
+                      fontFamily: fonts.sans, fontSize: fontSize.lg, fontWeight: 700,
+                      color: clock.overdue ? colors.danger : clock.remaining <= 15 ? colors.warning : colors.earningsGreen,
+                    }}
+                  >
+                    {formatPickClock(clock.overdue ? -(Math.abs(clock.remaining)) : clock.remaining)}
+                  </span>
+                )}
               </div>
               <div style={{ fontFamily: fonts.sans, fontSize: fontSize.lg, fontWeight: 600, color: colors.textPrimary }}>
                 <TeamName name={teamName(onTheClock.teamId)} />
@@ -575,11 +803,27 @@ export const DraftModal = ({
             }}>
               {order.length === 0
                 ? 'No board yet — the commissioner generates the order from the final standings.'
-                : 'Every pick is in. The commissioner can finalise the rollover.'}
+                : 'Every pick is in. The commissioner will finish the draft.'}
             </div>
           )}
 
-          <TabBar value={tab} onChange={setTab} />
+          {recent.length > 0 && (
+            <div style={{ marginBottom: 10 }} aria-label="Recent picks">
+              {recent.map(p => (
+                <div key={p.overall} style={{
+                  display: 'flex', gap: 8, fontFamily: fonts.sans, fontSize: fontSize.xs, color: colors.textMuted,
+                  overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
+                }}>
+                  <span style={{ width: 40, flexShrink: 0, fontWeight: 700 }}>{pickLabel(p)}</span>
+                  <span style={{ color: colors.textSecondary, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {teamName(p.teamId)} — <b style={{ color: tierColor(p.limited) }}>{p.player}</b>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <TabBar value={tab} onChange={setTab} tabs={tabsFor(!!myTeamId)} />
         </div>
 
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '0 16px 20px' }}>
@@ -608,7 +852,29 @@ export const DraftModal = ({
               registry={registry}
               limitedRounds={state?.limitedRounds ?? 2}
               roomOpen={roomOpen}
+              sort={sort}
+              setSort={setSort}
+              tier={tier}
+              setTier={setTier}
+              canQueue={!!myTeamId}
+              isQueued={queue.has}
+              onToggleQueue={queue.toggle}
             />
+          )}
+          {tab === 'queue' && myTeamId && (
+            <QueueTab
+              queue={queue}
+              unavailable={unavailable}
+              canPick={canPick}
+              roomOpen={roomOpen}
+              onTheClock={onTheClock}
+              onDraftTop={draftTopOfQueue}
+              submitting={busy}
+              onGoPool={() => setTab('players')}
+            />
+          )}
+          {tab === 'team' && myTeamId && (
+            <TeamTab team={myTeam} order={order} picks={picks} myTeamId={myTeamId} />
           )}
           {tab === 'trades' && (
             <TradesTab

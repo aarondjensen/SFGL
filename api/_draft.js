@@ -87,7 +87,7 @@
 // ============================================================================
 
 import { getSeasonEarningsByTeam } from './_rules.js';
-import { NameSet, NameMap } from './_playerNames.js';
+import { NameSet, NameMap, namesMatch } from './_playerNames.js';
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -906,3 +906,78 @@ export const draftedRoster = ({
 
 /** The team document once the draft is on it: keeper tags are spent. */
 export const completedTeam = ({ team, roster } = {}) => ({ ...team, roster, keepers: null });
+
+// ── The draft room: pick clock and queue ─────────────────────────────────────
+
+/**
+ * When the pick now on the clock started: the latest pick's `madeAt`, else the
+ * moment the room opened (`draftingAt`). Derived from data every client already
+ * has, so the countdown agrees across devices without a clock document being
+ * rewritten once a pick.
+ *
+ * An undone pick moves this BACK to the previous pick's time. That reads as an
+ * overdue clock, which is honest: the slot has been waiting since then.
+ */
+export const clockStartedAt = ({ state, picks = [] } = {}) => {
+  let latest = null;
+  (picks || []).forEach(p => {
+    const t = Date.parse(p?.madeAt || '');
+    if (Number.isFinite(t) && (latest === null || t > latest)) latest = t;
+  });
+  if (latest !== null) return latest;
+  const opened = Date.parse(state?.draftingAt || '');
+  return Number.isFinite(opened) ? opened : null;
+};
+
+/**
+ * The pick clock, or null when there is none (no `pickSeconds` set, or no
+ * start time to count from). Display only — nothing is forced when it runs
+ * out; the commissioner decides what an overdue pick means.
+ */
+export const pickClock = ({ state, picks = [], now = Date.now() } = {}) => {
+  const seconds = Number(state?.pickSeconds) || 0;
+  if (seconds <= 0) return null;
+  const start = clockStartedAt({ state, picks });
+  if (start === null) return null;
+  const remaining = Math.ceil((start + seconds * 1000 - now) / 1000);
+  return { seconds, remaining, overdue: remaining <= 0 };
+};
+
+/** 83 → "1:23"; an overdue clock counts UP with a leading "+". */
+export const formatPickClock = (remaining) => {
+  const abs = Math.abs(Math.trunc(Number(remaining) || 0));
+  const m = Math.floor(abs / 60);
+  const s = String(abs % 60).padStart(2, '0');
+  return `${remaining < 0 ? '+' : ''}${m}:${s}`;
+};
+
+/**
+ * The queue with everyone who is gone removed, order kept. `unavailable` is
+ * the NameSet of kept and drafted players — matched by identity, because the
+ * queue holds pool spellings and picks hold roster spellings.
+ */
+export const availableQueue = (queue = [], unavailable) =>
+  (queue || []).filter(name => name && !(unavailable && unavailable.has(name)));
+
+/** The first queued player still on the board, or null. */
+export const nextQueued = (queue = [], unavailable) =>
+  availableQueue(queue, unavailable)[0] || null;
+
+/** Add to the end, once, matched by identity. */
+export const queueAdd = (queue = [], name) => {
+  if (!name) return queue || [];
+  return new NameSet(queue || []).has(name) ? queue : [...(queue || []), name];
+};
+
+/** Remove by identity. */
+export const queueRemove = (queue = [], name) =>
+  (queue || []).filter(n => !namesMatch(n, name));
+
+/** Swap with the neighbour; out-of-range moves are a no-op. */
+export const queueMove = (queue = [], index, delta) => {
+  const next = [...(queue || [])];
+  const target = index + delta;
+  if (index < 0 || index >= next.length || target < 0 || target >= next.length) return next;
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+};
