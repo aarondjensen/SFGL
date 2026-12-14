@@ -1,0 +1,60 @@
+// Guards the historical-results archive: scripts/history/data/*.json built
+// through api/_history.js. These are the failure modes that would otherwise be
+// silent — a duplicated team block double-counting a manager, a season landing
+// under a key the stats section never reads, or a rebuild drifting away from
+// the league's own published totals.
+import { readFileSync, readdirSync } from 'node:fs';
+import { buildSeasonDocs, MANAGERS, HISTORY_COLLECTIONS, HISTORY_DOC_LIMIT, eventKey, lineKey } from '../api/_history.js';
+
+let pass = 0, fail = 0;
+const check = (name, cond, extra = '') =>
+  cond ? (pass++, console.log('  ok   ' + name))
+       : (fail++, console.log('  FAIL ' + name + ' ' + extra));
+
+const dir = new URL('./history/data/', import.meta.url);
+const files = readdirSync(dir).filter(f => /^\d{4}\.json$/.test(f)).sort();
+check('2015-2026 all present', files.length === 12 && files[0] === '2015.json' && files.at(-1) === '2026.json');
+
+// What the league itself published as each year's winner (the Records workbook
+// for 2015-2022; the app's own standings after). A rebuild that picks a
+// different champion is wrong however plausible its numbers look. Tolerance is
+// the largest gap seen from round-leader bonuses the rebuild cannot know were
+// forfeited (a mulligan'd player's bonus), one 3-round bonus at 2024+ rates.
+const PUBLISHED = {
+  2015: ['Aaron Jensen', 25315634], 2016: ['TJ Crawforth', 23051344], 2017: ['Dave Lutz', 26752046],
+  2019: ['Michael Hershfield', 25614951], 2020: ['Josh Fano', 22641613], 2021: ['Josh Fano', 29922953],
+  2022: ['TJ Crawforth', 43383366], 2023: ['Aaron Jensen', 59479789], 2024: ['Michael Hershfield', 55561494],
+  2025: ['TJ Crawforth', 56805234], 2026: ['Michael Hershfield', 52910285],
+  // 2018 is not listed: Match Play and Zurich have no ESPN field, so the Lutz
+  // total (published 28,691,083) is short by $824k there. See season flags.
+};
+const ids = new Set();
+for (const f of files) {
+  const data = JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
+  const y = data.season;
+  const b = buildSeasonDocs(data);
+
+  check(`${y}: five managers in the standings`, b.seasonDoc.data.standings.length === MANAGERS.length);
+  check(`${y}: every team maps to a known manager`, b.events.every(e => e.data.teams.every(t => t.managerId)));
+  check(`${y}: one block per franchise per event`, b.events.every(e => new Set(e.data.teams.map(t => t.managerId)).size === e.data.teams.length));
+
+  const keys = [...b.events.map(e => e.id), ...b.lines.map(l => l.id)];
+  check(`${y}: document ids are unique`, new Set(keys).size === keys.length);
+  keys.forEach(k => { if (ids.has(k)) fail++; ids.add(k); });
+  check(`${y}: ids follow the shared key builders`, b.events[0].id === eventKey(y, 0) && b.lines[0].id.startsWith(eventKey(y, 0)));
+  check(`${y}: documents fit under the size limit`, [...b.events, ...b.lines, b.seasonDoc].every(d => JSON.stringify(d.data).length < HISTORY_DOC_LIMIT));
+
+  const pub = PUBLISHED[y];
+  if (pub) {
+    const top = b.seasonDoc.data.standings[0];
+    check(`${y}: champion is ${pub[0]}`, top.manager === pub[0], `got ${top.manager}`);
+    check(`${y}: champion total within $65k of published`, Math.abs(top.total - pub[1]) <= 65000, `got ${top.total} vs ${pub[1]}`);
+  }
+  // A line's id must be derivable from its own fields, so a reader can build the key.
+  const l = b.lines[5];
+  check(`${y}: line id derivable from fields`, l.id === lineKey(y, l.data.eventIndex - 1, l.data.managerId, { espnId: l.data.playerId, name: l.data.sheetName }));
+}
+check('collection names are history_-prefixed (isolated from live data)', Object.values(HISTORY_COLLECTIONS).every(c => c.startsWith('history_')));
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
