@@ -4,7 +4,7 @@
 // under a key the stats section never reads, or a rebuild drifting away from
 // the league's own published totals.
 import { readFileSync, readdirSync } from 'node:fs';
-import { buildSeasonDocs, MANAGERS, HISTORY_COLLECTIONS, HISTORY_DOC_LIMIT, eventKey, lineKey } from '../api/_history.js';
+import { buildLeagueDocs, buildSeasonDocs, MANAGERS, HISTORY_COLLECTIONS, HISTORY_DOC_LIMIT, eventKey, lineKey } from '../api/_history.js';
 
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') =>
@@ -53,6 +53,20 @@ for (const f of files) {
   // A line's id must be derivable from its own fields, so a reader can build the key.
   const l = b.lines[5];
   check(`${y}: line id derivable from fields`, l.id === lineKey(y, l.data.eventIndex - 1, l.data.managerId, { espnId: l.data.playerId, name: l.data.sheetName }));
+}
+// ── rosters / draft / transactions ───────────────────────────────────────────
+const leagueDir = new URL('./history/league/', import.meta.url);
+for (const f of readdirSync(leagueDir).filter(n => /^\d{4}\.json$/.test(n)).sort()) {
+  const d = JSON.parse(readFileSync(new URL(f, leagueDir), 'utf8'));
+  const b = buildLeagueDocs(d);
+  const all = [...b.rosters, ...b.drafts, ...b.transactions];
+  check(`${d.season} league: ids unique per collection`, [b.rosters, b.drafts, b.transactions].every(c => new Set(c.map(x => x.id)).size === c.length));
+  check(`${d.season} league: five rosters, each with a manager`, b.rosters.length === 5 && b.rosters.every(r => r.data.managerId));
+  check(`${d.season} league: ten-plus draft picks per team, every pick has a manager`, b.drafts.length >= 50 && b.drafts.every(p => p.data.managerId));
+  check(`${d.season} league: every transaction has a manager`, b.transactions.every(t => t.data.managerId));
+  check(`${d.season} league: docs fit under the size limit`, all.every(x => JSON.stringify(x.data).length < HISTORY_DOC_LIMIT));
+  // no credentials ever ride along from the Rosters tabs' row 1
+  check(`${d.season} league: no credential text`, !/password|username/i.test(JSON.stringify(d)));
 }
 check('collection names are history_-prefixed (isolated from live data)', Object.values(HISTORY_COLLECTIONS).every(c => c.startsWith('history_')));
 

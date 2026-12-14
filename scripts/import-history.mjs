@@ -21,10 +21,11 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { adminDb } from './_adminCreds.mjs';
-import { HISTORY_COLLECTIONS as C, HISTORY_DOC_LIMIT, buildSeasonDocs, buildFieldDocs } from '../api/_history.js';
+import { HISTORY_COLLECTIONS as C, HISTORY_DOC_LIMIT, buildSeasonDocs, buildFieldDocs, buildLeagueDocs } from '../api/_history.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dataDir = join(here, 'history', 'data');
+const leagueDir = join(here, 'history', 'league');
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
 const espnIdx = args.indexOf('--espn');
@@ -45,6 +46,13 @@ for (const y of years) {
     const prev = players.get(p.id);
     if (prev) prev.data.seasons = [...new Set([...prev.data.seasons, ...p.data.seasons])].sort();
     else players.set(p.id, p);
+  }
+  const lf = join(leagueDir, `${y}.json`);
+  if (existsSync(lf)) {
+    const lg = buildLeagueDocs(JSON.parse(readFileSync(lf, 'utf8')));
+    lg.rosters.forEach(d => writes.push({ col: C.rosters, ...d }));
+    lg.drafts.forEach(d => writes.push({ col: C.drafts, ...d }));
+    lg.transactions.forEach(d => writes.push({ col: C.transactions, ...d }));
   }
   if (espnDir) {
     const f = join(espnDir, `${y}.json`);

@@ -25,6 +25,11 @@
 //                                     "Aaron's earnings by year" are single-
 //                                     collection queries with no joins.
 //   history_players/{espnId}          identity: the stable id the lines carry
+//   history_rosters/{year}-{manager}  the season's final roster, with keeper stars
+//                                     and each player's "x of y" starts
+//   history_drafts/{year}-{nnn}       one per pick (2020's grid draft has no
+//                                     overall order: keyed by round + manager)
+//   history_transactions/{year}-{nnn} one per add/drop, with the fee charged
 //   history_field/{year}-{espnEventId}  full-field results (optional; needs the
 //                                     ESPN fetch), for league-vs-field stats
 //
@@ -41,6 +46,9 @@ export const HISTORY_COLLECTIONS = {
   lines: 'history_lines',
   players: 'history_players',
   field: 'history_field',
+  rosters: 'history_rosters',
+  drafts: 'history_drafts',
+  transactions: 'history_transactions',
 };
 
 // Firestore caps a document at 1 MiB; refuse early with a message that names
@@ -174,4 +182,26 @@ export function buildFieldDocs(espn, wanted) {
     });
   }
   return docs;
+}
+
+/**
+ * Rosters, draft picks and transactions for one season, from
+ * scripts/history/league/<year>.json. Pure, like buildSeasonDocs.
+ * Returns { rosters, drafts, transactions } as arrays of { id, data }.
+ */
+export function buildLeagueDocs(data) {
+  const season = Number(data.season);
+  const rosters = data.rosters.map(r => ({
+    id: `${season}-${r.managerId ?? slug(r.label)}`,
+    data: { season, managerId: r.managerId, manager: r.manager, teamLabel: r.label, players: r.players },
+  }));
+  const drafts = (data.draft || []).map((p, i) => ({
+    id: p.overall != null ? `${season}-${String(p.overall).padStart(3, '0')}` : `${season}-r${pad2(p.round)}-${p.managerId ?? slug(p.team)}`,
+    data: { season, index: i + 1, ...p },
+  }));
+  const transactions = data.transactions.map((t, i) => ({
+    id: `${season}-${String(i + 1).padStart(3, '0')}`,
+    data: { season, ...t },
+  }));
+  return { rosters, drafts, transactions };
 }

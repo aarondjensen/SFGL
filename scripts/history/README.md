@@ -7,7 +7,9 @@ Firestore `history_*` collections (layout: `api/_history.js`).
 extract_sheets.py   season .xlsx  ->  <sheets>/<year>.json   (lineups + whatever values survive)
 fetch-espn.mjs      ESPN          ->  <espn>/<year>.json     (full-field results; NODE_USE_ENV_PROXY=1)
 reconstruct.mjs     both          ->  scripts/history/data/  (committed)
-../import-history.mjs  data/      ->  Firestore              (dry run unless --apply)
+extract_league.py   season .xlsx  ->  <league>/<year>.league.json  (rosters, DRAFT, Transactions tabs)
+build-league.mjs    + ESPN ids    ->  scripts/history/league/  (committed)
+../import-history.mjs  data/ + league/  ->  Firestore          (dry run unless --apply)
 ```
 
 `python3 -I scripts/history/extract_sheets.py <dir of YYYY.xlsx> <out> [years]`
@@ -40,4 +42,6 @@ workbook in every year checked (`scripts/test-history.mjs`).
   round-leader bonus each, almost certainly a mulligan forfeit the lineup tabs
   do not show.
 - 2019 Tour Championship (and later) is a FedEx staggered start; flagged `staggered-start`.
-- Not yet archived: rosters, drafts, transactions, fees/swing awards, Records totals 2011-2014.
+- Rosters are the final roster only (not week by week); draft 2020 is a round grid with no overall order.
+- A name no event field carries keeps `playerId: null` (about 5-10% of roster/transaction names, mostly keepers who never played that year).
+- Not yet archived: swing awards, Records totals 2011-2014, side-action sheets.
