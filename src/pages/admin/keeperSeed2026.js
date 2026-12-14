@@ -14,7 +14,12 @@
 // snapshot, not live data — the commissioner reviews every row against the
 // current roster in the Years of Service step before keeper tagging opens, and
 // a limited player added or dropped after the snapshot was taken is precisely
-// the row that needs correcting. Delete this file once the rollover is done.
+// the row that needs correcting.
+//
+// It retires itself: KeeperYearsStep only uses it while KEEPER_SEED_SEASON ===
+// SEASON, and from the next season on audits against the app's own archive
+// instead (see plausibleStars in api/_draft.js). The file is dead weight after
+// the SEASON bump and can be deleted along with its derive script.
 // ============================================================================
 
 export const KEEPER_SEED_SEASON = 2026;

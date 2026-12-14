@@ -260,6 +260,33 @@ export const canKeep = (player, slot, opts) => {
        : false;
 };
 
+/**
+ * The star counts a player can legitimately be on THIS season, given what the
+ * previous season's archive says he was when it closed.
+ *
+ * This is the app auditing itself. The 2026 → 2027 rollover was checked against
+ * the league's Google Sheet; from then on there is no sheet to fall back on, but
+ * every rollover archives the closing rosters with their stars, and the rollover
+ * is the only thing that moves a count. So the count a player carries now is
+ * fully determined by his archived tier and what happened to him at the draft:
+ *
+ *   yellow last season   kept → one more year (a + 1); not kept, then drafted
+ *                        in a yellow round → a fresh 1
+ *   blue last season     kept yellow → 2 (his blue year counts); not kept, then
+ *                        drafted in a yellow round → 1
+ *   white / not there    kept yellow → 1; drafted in a yellow round → 1
+ *
+ * Anything outside the returned set was changed by something other than the
+ * rollover — a hand correction, a stray write — and is exactly what the
+ * commissioner should look at before keeper tagging opens. `prior` is the
+ * archived roster entry, or null/undefined if he was not on a roster.
+ */
+export const plausibleStars = (prior) => {
+  if (prior?.limited) return new Set([effectiveStars(prior) + 1, 1]);
+  if (prior?.unlimited) return new Set([2, 1]);
+  return new Set([1]);
+};
+
 // ── What a player looks like in the new season ───────────────────────────────
 
 /**
