@@ -822,4 +822,54 @@ test('picks are read with a where clause and sorted in JS, never ordered by', ()
   assert.match(code, /where\('season', '==', Number\(season\)\)/);
 });
 
+// ── The app audits its own years of service ─────────────────────────────────
+console.log('\nyears of service — checked against the app\'s own archive, not a sheet');
+
+// plausibleStars is the audit; keptPlayerAttrs / draftedPlayerAttrs are what the
+// rollover actually writes. If those two ever disagree the audit would flag the
+// rollover's own output on every honest season, so the test is built from the
+// real functions rather than from restated numbers.
+const PRIORS = {
+  'yellow, 1 star': limited('A', 1),
+  'yellow, 2 stars': limited('B', 2),
+  'blue': unlimited('C'),
+  'white': plain('E'),
+  'not on a roster': null,
+};
+for (const [label, prior] of Object.entries(PRIORS)) {
+  test(`${label}: every count the rollover can produce is plausible`, () => {
+    const allowed = D.plausibleStars(prior);
+    // Kept into the yellow slot — only possible while he is under the ceiling.
+    if (prior && D.keeperStatus(prior).limited.eligible) {
+      assert.ok(allowed.has(D.keptPlayerAttrs(prior, 'limited').stars), 'a kept yellow keeper');
+    }
+    if (!prior) { /* a stranger cannot be kept */ } else if (!prior.limited && !prior.unlimited) {
+      assert.ok(allowed.has(D.keptPlayerAttrs(prior, 'limited').stars), 'a white player tagged yellow');
+    }
+    // Released, then drafted in a yellow round: one star, whatever he was.
+    assert.ok(allowed.has(D.draftedPlayerAttrs('X', { round: 1, limitedRounds: 2, prior }).stars));
+  });
+}
+
+test('a count the rollover could not have produced is flagged', () => {
+  assert.equal(D.plausibleStars(limited('A', 1)).has(3), false, '1 star cannot become 3');
+  assert.equal(D.plausibleStars(limited('A', 2)).has(2), false, 'a yellow cannot stand still');
+  assert.equal(D.plausibleStars(unlimited('C')).has(3), false);
+  assert.equal(D.plausibleStars(plain('E')).has(2), false, 'white cannot skip to two');
+  assert.equal(D.plausibleStars(null).has(2), false);
+});
+
+test('a blue keeper promoted to yellow is expected on TWO — the retroactive year', () => {
+  assert.ok(D.plausibleStars(unlimited('C')).has(2));
+});
+
+test('the sheet seed is only consulted while it describes the closing season', () => {
+  const step = readFileSync('src/pages/admin/KeeperYearsStep.jsx', 'utf8');
+  assert.match(step, /const SHEET_MODE = KEEPER_SEED_SEASON === SEASON;/);
+  // Every use of the seed rows sits behind that switch: an unguarded read would
+  // offer last season's sheet for adoption over a correct count.
+  assert.match(step, /if \(!SHEET_MODE\) \{[\s\S]*?return \{ team, teamId, rows \};[\s\S]*?\}\s*\n\s*keeperSeedForTeam/);
+  assert.match(step, /\{SHEET_MODE && \(\s*<button[\s\S]*?adoptAll/);
+});
+
 console.log(`\n${passed} assertions passed\n`);

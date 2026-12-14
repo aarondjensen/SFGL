@@ -29,15 +29,6 @@ import { limitedStartsStatus, startsUsedByPlayer } from '../../api/_rules.js';
 import { recomputeTeamTournamentResult } from '../utils/mulliganReversal';
 import { colors, fonts, gold, green, red, white, fontSize } from '../theme.js';
 import { M, disabledBtn } from './admin/adminStyles';
-import { LIV_GOLF_ROSTER } from '../constants';
-
-// LIV-ineligible filter — mirrors AddDropPlayerModal. Players are LIV when
-// either:
-//   • p.isLiv is true (set by data sync / LivIneligiblePanel admin tool)
-//   • their name appears in the static LIV_GOLF_ROSTER fallback list
-// Both paths matter because the per-player flag isn't always populated for
-// new free agents that haven't been synced yet.
-const LIV_PLAYERS = new Set(LIV_GOLF_ROSTER);
 
 // Effective roster for a team: the stored base roster with every processed/
 // completed add & drop replayed on top. A player netted out by a processed drop
@@ -722,21 +713,15 @@ export const AddTransactionModal = ({
             }
 
             // Non-mulligan: search free agents (or all players for blocked).
-            // Always exclude LIV-ineligible players — they can't be claimed
-            // or rostered, so they shouldn't appear in the picker. Same
-            // policy applies to waiver-blocked entries (you can't log a
-            // blocked claim for a player who couldn't have been claimed).
-            const isLivIneligible = (p) => p.isLiv || LIV_PLAYERS.has(p.name);
             // Exclude players who are EFFECTIVELY rostered anywhere (base roster
             // with processed adds/drops replayed) — not the raw stored array,
             // which can still list a player who was already dropped.
             const allRostered = new Set();
             teams.forEach(t => effectiveRosterNames(t, transactions, tournaments).forEach(n => allRostered.add(n)));
             const pool = type === 'waiver blocked'
-              ? allPlayers.filter(p => validPlayer(p) && !isLivIneligible(p))
+              ? allPlayers.filter(p => validPlayer(p))
               : allPlayers.filter(p => {
                   if (!validPlayer(p)) return false;
-                  if (isLivIneligible(p)) return false;
                   return !allRostered.has(p.name);
                 });
             // Substring filter, then rank by relevance + world rank.

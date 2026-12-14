@@ -23,7 +23,8 @@
  *   draft_picks        → /draft_picks/{season}-{overall}
  *   sfgl_data          → /sfgl_data/{key}
  *
- * DEPRECATED: /liv_roster/ — LIV status now lives on /players/{name}.is_liv.
+ * RETIRED: /liv_roster/ and the `is_liv` player field. LIV no longer exists as a
+ * league concept; stray `is_liv` values left on player docs are ignored.
  * ============================================================================
  */
 
@@ -367,9 +368,9 @@ export const playersApi = {
     return snap.exists() ? { _id: snap.id, ...snap.data() } : null;
   },
 
-  // Get top N players by world rank, excluding LIV players
+  // Get top N players by world rank
   async getTopRanked(n = 50) {
-    // Fetch only as many docs as we need (plus a buffer for LIV/junk filtering)
+    // Fetch only as many docs as we need (plus a buffer for junk-row filtering)
     // rather than the entire ~700-doc collection every time. A caller that
     // genuinely wants the full list (e.g. searchByName passes n=700) still gets
     // it, since the cap is 700.
@@ -386,10 +387,9 @@ export const playersApi = {
         worldRank:   d.data().world_rank,
         espnId:      d.data().espn_id,
         headshotUrl: d.data().headshot_url,
-        isLiv:       d.data().is_liv,
         aliases:     d.data().aliases || [],
       }))
-      .filter(p => !p.isLiv && p.name && !/^\d+$/.test(p.name.trim()) && p.name.includes(' '))
+      .filter(p => p.name && !/^\d+$/.test(p.name.trim()) && p.name.includes(' '))
       .slice(0, n);
   },
 
@@ -419,7 +419,7 @@ export const playersApi = {
       const name = d.id;
       if (!seen.has(name)) {
         seen.add(name);
-        results.push({ name, worldRank: d.data().world_rank, espnId: d.data().espn_id, headshotUrl: d.data().headshot_url, isLiv: d.data().is_liv });
+        results.push({ name, worldRank: d.data().world_rank, espnId: d.data().espn_id, headshotUrl: d.data().headshot_url });
       }
     };
     snapRaw.docs.forEach(addDoc);
@@ -436,8 +436,8 @@ export const playersApi = {
       const lower = searchTerm.toLowerCase();
       (allRanked || []).forEach(p => {
         // Same rosterability filter getTopRanked applied, so this pass can't
-        // start surfacing LIV players or junk name rows that it never did.
-        if (!p?.name || p.isLiv) return;
+        // start surfacing junk name rows that it never did.
+        if (!p?.name) return;
         if (/^\d+$/.test(p.name.trim()) || !p.name.includes(' ')) return;
         if (!seen.has(p.name) && p.name.toLowerCase().includes(lower)) {
           seen.add(p.name);
@@ -461,9 +461,8 @@ export const playersApi = {
           worldRank:   snap.data().world_rank,
           espnId:   snap.data().espn_id,
           headshotUrl: snap.data().headshot_url,
-          isLiv:       snap.data().is_liv,
-        } : { name, worldRank: null, espnId: null, headshotUrl: null, isLiv: false })
-        .catch(() => ({ name, worldRank: null, espnId: null, headshotUrl: null, isLiv: false }))
+        } : { name, worldRank: null, espnId: null, headshotUrl: null })
+        .catch(() => ({ name, worldRank: null, espnId: null, headshotUrl: null }))
       )
     );
     return results;
@@ -490,7 +489,6 @@ export const playersApi = {
         if (p.pgaId       !== undefined && p.pgaId  !== null) row.pga_id  = p.pgaId;
         if (p.headshotUrl !== undefined) row.headshot_url = p.headshotUrl ?? null;
         if (p.stats       !== undefined) row.career_stats = p.stats ?? {};
-        if (p.isLiv       !== undefined) row.is_liv       = p.isLiv ?? false;
         batch.set(doc(db, 'players', canonicalName), row, { merge: true });
       });
       await batch.commit();
@@ -562,7 +560,6 @@ export const playersApi = {
     if (updates.pgaId   !== undefined) updateData.pga_id   = updates.pgaId;
     if (updates.headshotUrl !== undefined) updateData.headshot_url = updates.headshotUrl;
     if (updates.stats      !== undefined) updateData.career_stats  = updates.stats;
-    if (updates.isLiv      !== undefined) updateData.is_liv        = updates.isLiv;
     await updateDoc(doc(db, 'players', name), updateData);
     return updateData;
   },
@@ -580,7 +577,6 @@ export const playersApi = {
         pgaId:       pga,
         headshotUrl: p.headshot_url,
         stats:       p.career_stats,
-        isLiv:       p.is_liv,
       };
     });
   },

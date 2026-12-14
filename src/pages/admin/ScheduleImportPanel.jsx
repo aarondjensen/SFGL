@@ -10,15 +10,15 @@
 //      schedule by tournament ID).
 //   4. Commish can toggle Include / S / M / Alt / swing override / lock hour
 //      per row, plus edit the auto-detected name / dates / location / course.
-//   5. "Replace 2026 schedule with N tournaments" — wipes current
+//   5. "Replace the current schedule with N tournaments" — wipes current
 //      `tournaments` collection and writes new entries via tournamentsApi.setAll.
 //      Heavy double-confirm because this is destructive.
 //
 // SAFETY: this panel will not import on top of a season where ANY tournament
 // has `completed: true`. The commish must explicitly archive the current
 // season first (TODO: a separate "Archive Season" workflow not built yet).
-// For the first 2026 → 2027 rollover we're punting on archive infrastructure
-// and assuming the commish has manually backed up the data.
+// The Season Rollover panel's step 1 writes that archive; run it before
+// importing, because this replaces the schedule wholesale.
 //
 // Wave J Round 6 follow-up: restyled to modal-feel — flat container, lighter
 // banners, lifted buttons. The preview table itself is preserved (table is
@@ -28,6 +28,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { useDialog } from '../DialogContext';
+import { NEXT_SEASON } from '../../../api/_league.js';
 import { theme, colors, fonts, SWINGS, green, purple, red, white, fontSize } from '../../theme.js';
 import { tournamentsApi } from '../../api/firebase';
 import { seedSegments } from '../../../api/_rules.js';
@@ -37,10 +38,12 @@ import { M, disabledBtn } from './adminStyles';
 export const ScheduleImportPanel = ({ tournaments = [], setTournaments }) => {
   const dialog = useDialog();
 
-  // Year selector — defaults to "next year" relative to today. In May 2026 →
-  // defaults to 2027. We let the commish override (e.g. for testing with the
-  // current year, or for backfilling a historical season).
-  const defaultYear = new Date().getFullYear() + 1;
+  // Year selector — defaults to the season being drafted into (NEXT_SEASON),
+  // not "this calendar year + 1": the league's year does not follow the
+  // calendar (SEASON is bumped last, after the new schedule is imported), so on
+  // 2 January 2027 the clock would offer 2028 while 2027 is still the one to
+  // import. The commish can override, e.g. to backfill a historical season.
+  const defaultYear = NEXT_SEASON;
   const [year, setYear] = useState(defaultYear);
 
   // Fetch / parse state
@@ -68,14 +71,14 @@ export const ScheduleImportPanel = ({ tournaments = [], setTournaments }) => {
     [tournaments]
   );
 
-  // Whether the current schedule has ANY completed events — if so, we should
-  // refuse to import without an archive step (which we don't have yet).
-  // For 2026→2027 the commish will manually archive first.
+  // Whether the current schedule has ANY completed events — if so, importing
+  // asks for an extra confirmation, because the replace removes them. Run the
+  // Season Rollover panel's archive step first.
   const hasCompletedEvents = (tournaments || []).some(t => t.completed);
 
   const handleFetch = async () => {
     if (!year || year < 2000 || year > 2100) {
-      dialog.showToast('Please enter a valid year (e.g. 2027)', 'error');
+      dialog.showToast(`Please enter a valid year (e.g. ${NEXT_SEASON})`, 'error');
       return;
     }
     setFetching(true);

@@ -443,10 +443,9 @@ export const DraftModal = ({
     const base = term && searchResults.length ? searchResults : (allPlayers || []);
     return base
       .filter(p => p?.name && typeof p.name === 'string')
-      // Same rosterability filter the add/drop pool applies: LIV players are
-      // ineligible, and the collection carries a few junk rows (bare numbers,
-      // single words) that are not golfers.
-      .filter(p => !p.isLiv && p.name.includes(' ') && !/^\d+$/.test(p.name.trim()))
+      // Same rosterability filter the add/drop pool applies: the collection
+      // carries a few junk rows (bare numbers, single words) that are not golfers.
+      .filter(p => p.name.includes(' ') && !/^\d+$/.test(p.name.trim()))
       .filter(p => !unavailable.has(p.name))
       .filter(p => !term || p.name.toLowerCase().includes(term))
       .sort((a, b) => (a.worldRank ?? 9999) - (b.worldRank ?? 9999))

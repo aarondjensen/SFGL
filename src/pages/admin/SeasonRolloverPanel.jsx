@@ -140,6 +140,11 @@ export const SeasonRolloverPanel = ({
   const teamName = (id) => teams.find(t => (t.id || t.name) === id)?.name || id;
 
   const status = draft.state?.status || null;
+  // Tagging is finished when the draft has moved past it, or when every team
+  // has declared — which is how a restarted draft (back in `setup`) still
+  // reads as done.
+  const keepersDone = status === DRAFT_STATUS.DRAFTING || status === DRAFT_STATUS.COMPLETE
+    || (teams.length > 0 && teams.every(t => KEEPER_SLOTS.some(s => t?.keepers?.[s])));
   const archived = archivedHere !== undefined ? archivedHere : !!draft.state?.archivedAt;
 
   const run = async (step, fn) => {
@@ -197,6 +202,51 @@ export const SeasonRolloverPanel = ({
   const setStatus = (next, label) => run('status', async () => {
     await draftApi.set(NEXT_SEASON, { status: next, [`${next}At`]: new Date().toISOString() });
     dialog.showToast(`✓ ${label}`, 'success');
+  });
+
+  // ── 5b · Restart ──────────────────────────────────────────────────────────
+  //
+  // The way out when a draft goes wrong in a way undoing single picks cannot
+  // fix — a wrong order discovered at pick 20, a pool problem, a bug.
+  //
+  // The status goes back to `setup` FIRST. firestore.rules lets a manager
+  // create a pick only while the status is `drafting`, so flipping it is what
+  // stops anyone landing a pick mid-wipe; clearing the picks first would leave
+  // the draft open while its board is being deleted underneath it. It also
+  // unlocks step 3, so the order, round counts and limited rounds can be
+  // corrected before the draft is started again.
+  //
+  // NOT `keepers`. Keeper tagging is independent of the draft: a restart that
+  // reopened it would put the banner back in front of every manager and ask
+  // them to declare keepers they have already declared. `setup` is the state
+  // in which nothing prompts a manager (OffseasonBar renders only for
+  // `keepers` and `drafting`). The commissioner can still edit any team's
+  // keepers from step 4, and reopen tagging to managers deliberately.
+  //
+  // Order, rounds, trades and keeper tags are all KEPT — they are inputs to
+  // the draft, not results of it. Only the picks are results.
+  //
+  // If the wipe fails part-way the status is already back and the leftover
+  // picks keep this button visible, so retrying is the same click.
+  const handleRestart = () => run('restart', async () => {
+    if (status === DRAFT_STATUS.COMPLETE) {
+      throw new Error('The rollover has already been applied — rosters are rewritten. Restore from the archive instead.');
+    }
+    const ok = await dialog.showConfirm(
+      'Restart the draft?',
+      `All ${picksMade} pick${picksMade === 1 ? '' : 's'} made so far are deleted and the draft is stopped. ` +
+      'Keeper tags are untouched and managers are not asked to declare them again. ' +
+      'The draft order, round counts and pick trades are kept, and you can edit the order again ' +
+      'before starting.',
+      { type: 'danger', confirmText: 'Restart draft' },
+    );
+    if (!ok) return;
+    await draftApi.set(NEXT_SEASON, {
+      status: DRAFT_STATUS.SETUP,
+      restartedAt: new Date().toISOString(),
+    });
+    const cleared = await draftApi.clearPicks(NEXT_SEASON);
+    dialog.showToast(`✓ Draft restarted — ${cleared} pick${cleared === 1 ? '' : 's'} cleared`, 'success');
   });
 
   // ── 6 · Apply ─────────────────────────────────────────────────────────────
@@ -285,7 +335,9 @@ export const SeasonRolloverPanel = ({
               ? `Draft running — ${picksMade} of ${board.length} picks in.`
               : status === DRAFT_STATUS.KEEPERS
                 ? 'Keeper tagging is open to managers.'
-                : 'Nothing has been started yet.'}
+                : draft.state?.restartedAt
+                  ? 'Draft restarted — not running. Keepers are untouched.'
+                  : 'Nothing has been started yet.'}
         </div>
         <div style={M.statusRow}>
           <span style={M.statusDot(archived ? colors.earningsGreen : colors.textMuted)} />
@@ -417,11 +469,13 @@ export const SeasonRolloverPanel = ({
 
       {/* ── 4 · Keepers ── */}
       <div style={M.group}>
-        <StepHeader n={4} title="Keeper tagging" done={status === DRAFT_STATUS.DRAFTING || status === DRAFT_STATUS.COMPLETE} />
+        <StepHeader n={4} title="Keeper tagging" done={keepersDone} />
         <div style={M.descText}>
           One limited keeper and one unlimited keeper per manager. A limited player on
           three stars cannot be kept; an unlimited player promoted into the limited slot
-          picks up a retroactive star for his unlimited season.
+          picks up a retroactive star for his unlimited season. Tag lets you set or clear
+          any team&apos;s keepers at any point, including mid-draft; keepers are not touched
+          by restarting the draft.
         </div>
 
         {teams.map(t => {
@@ -501,6 +555,23 @@ export const SeasonRolloverPanel = ({
             Open the board
           </button>
         </div>
+        {status !== DRAFT_STATUS.COMPLETE && (status === DRAFT_STATUS.DRAFTING || picksMade > 0) && (
+          <>
+            <button
+              onClick={handleRestart}
+              disabled={busy === 'restart'}
+              className="modal-feel-lift"
+              style={{ ...M.btnDanger, marginTop: 8, ...disabledBtn(busy === 'restart') }}
+            >
+              {busy === 'restart' ? '⏳ Restarting…' : 'Restart the draft'}
+            </button>
+            <div style={{ fontFamily: fonts.sans, fontSize: fontSize.caption, color: colors.textGoldDim, marginTop: 4 }}>
+              Deletes the picks made so far and stops the draft. Keepers, order and trades
+              are kept, and managers are not asked to tag again. Use Open the board to
+              undo a single pick instead.
+            </div>
+          </>
+        )}
       </div>
 
       {/* ── 6 · Apply ── */}
@@ -551,19 +622,17 @@ export const SeasonRolloverPanel = ({
           </li>
           <li>
             Bump <code>SEASON</code> to {NEXT_SEASON} in <code>api/_league.js</code> and
-            deploy. It is a build-time constant — <code>vite.config.ts</code> substitutes it
-            into the page title — and it keys the results-fetch URL, so it moves LAST,
-            once nothing is left to process for {SEASON}.
+            deploy. It is a build-time constant — <code>vite.config.ts</code> stamps it into
+            the page title, the share title and the app icon — and it keys the results-fetch
+            URL, so it moves LAST, once nothing is left to process for {SEASON}. That one
+            change is all the year needs; there is nothing else to regenerate.
           </li>
           <li>
-            Regenerate the app icon with <code>python3 scripts/generate-season-icons.py</code>{' '}
-            (the year is baked into the PNGs, so it does not follow <code>SEASON</code>) and
-            deploy it in the same change. <code>scripts/test-hardening.mjs</code> fails if the
-            two disagree.
-          </li>
-          <li>
-            Update <code>LIV_GOLF_ROSTER</code> in <code>src/constants/index.js</code> for
-            the new LIV season, then re-run the OWGR sync from Data Sync.
+            Nothing to do for world rankings — the OWGR sync runs itself every Monday
+            evening and feeds the draft pool and free-agent lists. Glance at Data Sync →
+            Scheduler status before the draft: if &quot;OWGR rankings&quot; says never run or
+            is more than a week old, the cron-job.org schedule is dead, and Sync now
+            there covers you until it is fixed.
           </li>
         </ol>
       </div>
@@ -583,6 +652,12 @@ export const SeasonRolloverPanel = ({
               // would write a stale copy of a team back over a tag that landed
               // a moment ago. scripts/test-write-safety.mjs guards it.
               const id = tagTeam.id || tagTeam.name;
+              // A commissioner edit can land mid-draft. A keeper who has
+              // already been drafted would end up on two rosters, so refuse
+              // that here rather than at rollover. Undo the pick first.
+              const drafted = new NameSet(draft.picks.map(p => p?.player).filter(Boolean));
+              const clash = KEEPER_SLOTS.map(slot => keepers[slot]).find(n => n && drafted.has(n));
+              if (clash) throw new Error(`${clash} has already been drafted — undo that pick before keeping him.`);
               await updateTeams(prev => prev.map(t => ((t.id || t.name) === id
                 ? { ...t, keepers: { ...keepers, season: NEXT_SEASON, taggedAt: new Date().toISOString() } }
                 : t)));

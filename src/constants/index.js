@@ -136,38 +136,3 @@ export const INITIAL_TEAMS = [
 // Import from api/_playerNames.js instead:
 //   nameKey / namesMatch / NameSet / NameMap / resolveAlias
 
-// ============================================================================
-// LIV GOLF ROSTER (2026 Season)
-// Updated from https://www.livgolf.com/teams — March 2026
-// Update at the start of each LIV season.
-// ============================================================================
-export const LIV_GOLF_ROSTER = [
-  // 4Aces GC
-  'Dustin Johnson', 'Thomas Detry', 'Anthony Kim', 'Thomas Pieters',
-  // Cleeks GC
-  'Martin Kaymer', 'Richard Bland', 'Adrian Meronk', 'Victor Perez',
-  // Crushers GC
-  'Bryson DeChambeau', 'Paul Casey', 'Charles Howell III', 'Anirban Lahiri',
-  // Fireballs GC
-  'Sergio Garcia', 'Josele Ballester', 'Luis Masaveu', 'David Puig',
-  // HyFlyers GC
-  'Phil Mickelson', 'Michael La Sasso', 'Brendan Steele', 'Cameron Tringale',
-  // Korean Golf Club
-  'Byeong Hun An', 'Minkyu Kim', 'Danny Lee', 'Younghan Song',
-  // Legion XIII
-  'Jon Rahm', 'Tyrrell Hatton', 'Tom McKibbin', 'Caleb Surratt',
-  // Majesticks GC
-  'Ian Poulter', 'Lee Westwood', 'Laurie Canter', 'Sam Horsfield',
-  // RangeGoats GC
-  'Bubba Watson', 'Ben Campbell', 'Peter Uihlein', 'Matthew Wolff',
-  // Ripper GC
-  'Cameron Smith', 'Lucas Herbert', 'Marc Leishman', 'Elvis Smylie',
-  // Smash GC
-  'Talor Gooch', 'Jason Kokrak', 'Graeme McDowell', 'Harold Varner III',
-  // Southern Guards GC
-  'Louis Oosthuizen', 'Dean Burmester', 'Branden Grace', 'Charl Schwartzel',
-  // Torque GC
-  'Joaquin Niemann', 'Abraham Ancer', 'Sebastian Munoz', 'Carlos Ortiz',
-  // Wild Card
-  'Yosuke Asaji', 'Bjorn Hellgren', 'Richard T. Lee', 'Miguel Tabuena', 'Scott Vincent',
-];

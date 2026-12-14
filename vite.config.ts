@@ -1,7 +1,8 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { visualizer } from 'rollup-plugin-visualizer'
 import { SEASON } from './api/_league.js'
+import { buildSeasonIcons } from './scripts/season-icons.mjs'
 
 // `npm run analyze` (= `vite build --mode analyze`) writes a treemap of the
 // bundle to dist/stats.html and auto-opens it. After the Wave I refactor the
@@ -30,6 +31,35 @@ export default defineConfig(({ mode }) => ({
       transformIndexHtml: (html: string) =>
         html.replace(/%SFGL_SEASON%/g, String(SEASON)),
     },
+    // The season-stamped app icon ("SFGL" over the year), built from SEASON so
+    // it moves with the page title instead of needing a hand-run script and
+    // committed PNGs. Emitted into dist/favicon/ at build, and served from
+    // memory in dev so `npm run dev` shows the same icon. Nothing under
+    // public/favicon may share these names — the public copy would win — which
+    // scripts/test-hardening.mjs asserts. See scripts/season-icons.mjs.
+    (() => {
+      let icons: Record<string, Buffer | string> | null = null
+      const get = () => (icons ??= buildSeasonIcons(SEASON))
+      const plugin: Plugin = {
+        name: 'sfgl-season-icons',
+        generateBundle() {
+          for (const [fileName, source] of Object.entries(get())) {
+            this.emitFile({ type: 'asset', fileName, source })
+          }
+        },
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const key = (req.url || '').split('?')[0].replace(/^\//, '')
+            const body = get()[key]
+            if (body === undefined) return next()
+            res.setHeader('Content-Type', key.endsWith('.svg') ? 'image/svg+xml'
+              : key.endsWith('.ico') ? 'image/x-icon' : 'image/png')
+            res.end(body)
+          })
+        },
+      }
+      return plugin
+    })(),
     mode === 'analyze' && visualizer({
       filename: 'dist/stats.html',
       open: true,         // auto-open the report in the default browser
