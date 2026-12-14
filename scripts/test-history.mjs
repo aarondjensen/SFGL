@@ -4,7 +4,7 @@
 // under a key the stats section never reads, or a rebuild drifting away from
 // the league's own published totals.
 import { readFileSync, readdirSync } from 'node:fs';
-import { buildLeagueDocs, buildSeasonDocs, MANAGERS, HISTORY_COLLECTIONS, HISTORY_DOC_LIMIT, eventKey, lineKey } from '../api/_history.js';
+import { buildRecordsDocs, buildLeagueDocs, buildSeasonDocs, MANAGERS, HISTORY_COLLECTIONS, HISTORY_DOC_LIMIT, eventKey, lineKey } from '../api/_history.js';
 
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') =>
@@ -25,8 +25,7 @@ const PUBLISHED = {
   2019: ['Michael Hershfield', 25614951], 2020: ['Josh Fano', 22641613], 2021: ['Josh Fano', 29922953],
   2022: ['TJ Crawforth', 43383366], 2023: ['Aaron Jensen', 59479789], 2024: ['Michael Hershfield', 55561494],
   2025: ['TJ Crawforth', 56805234], 2026: ['Michael Hershfield', 52910285],
-  // 2018 is not listed: Match Play and Zurich have no ESPN field, so the Lutz
-  // total (published 28,691,083) is short by $824k there. See season flags.
+  2018: ['Dave Lutz', 28691083], // Match Play from hand-sourced payouts; within tolerance
 };
 const ids = new Set();
 for (const f of files) {
@@ -67,6 +66,33 @@ for (const f of readdirSync(leagueDir).filter(n => /^\d{4}\.json$/.test(n)).sort
   check(`${d.season} league: docs fit under the size limit`, all.every(x => JSON.stringify(x.data).length < HISTORY_DOC_LIMIT));
   // no credentials ever ride along from the Rosters tabs' row 1
   check(`${d.season} league: no credential text`, !/password|username/i.test(JSON.stringify(d)));
+}
+// ── the league's published record book ───────────────────────────────────────
+const rec = JSON.parse(readFileSync(new URL('./history/records.json', import.meta.url), 'utf8'));
+const rb = buildRecordsDocs(rec);
+check('record book covers 2011-2026', rb.records.length === 16 && rb.records[0].id === '2011' && rb.records.at(-1).id === '2026');
+check('every champion has a manager', rb.records.every(r => r.data.champion.managerId));
+check('swing rows carry a manager', rb.swings.every(w => w.data.managerId));
+check('swing ids unique', new Set(rb.swings.map(w => w.id)).size === rb.swings.length);
+for (const r of rb.records) {
+  const sw = rb.swings.filter(w => w.data.season === Number(r.id));
+  if (!sw.length) continue;
+  check(`${r.id}: four swings sum to the published team total`, sw.every(w => Math.abs(w.data.west + w.data.spring + w.data.summer + w.data.fall - w.data.total) < 5));
+  const top = sw.reduce((a, b) => (b.data.total > a.data.total ? b : a));
+  check(`${r.id}: champion is the top swing total`, top.data.managerId === r.data.champion.managerId);
+}
+// The rebuild is judged against the league's own swing totals. The tolerance is
+// a handful of round-leader bonuses (mulligan forfeits the lineup tabs don't
+// show). 2018's Match Play comes from hand-sourced payouts (manual-results.json).
+// Known: the Swings tab's 2015 Josh Fano row is exactly $1,000,000 under both
+// the 2015 workbook's event totals and an independent ESPN rebuild (16.00M
+// before match play, whose sheet value adds ~0.32M). A typo in one swing cell.
+const PUBLISHED_TYPOS = new Set(['2015-josh-fano']);
+for (const w of rb.swings) {
+  const y = w.data.season;
+  if (y < 2015 || PUBLISHED_TYPOS.has(w.id)) continue;
+  const built = buildSeasonDocs(JSON.parse(readFileSync(new URL(`${y}.json`, dir), 'utf8'))).seasonDoc.data.standings.find(s => s.managerId === w.data.managerId);
+  check(`${y} ${w.data.manager}: rebuild within $130k of published`, built && Math.abs(built.total - w.data.total) <= 130000, `${built?.total} vs ${w.data.total}`);
 }
 check('collection names are history_-prefixed (isolated from live data)', Object.values(HISTORY_COLLECTIONS).every(c => c.startsWith('history_')));
 

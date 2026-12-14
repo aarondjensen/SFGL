@@ -30,6 +30,13 @@
 //   history_drafts/{year}-{nnn}       one per pick (2020's grid draft has no
 //                                     overall order: keyed by round + manager)
 //   history_transactions/{year}-{nnn} one per add/drop, with the fee charged
+//   history_records/{year}            the league's own record book for the year:
+//                                     champion, winning total and margin, and
+//                                     per-manager event wins / non-start wins /
+//                                     final finish. 2011-2014 exist ONLY here —
+//                                     no workbook for those years survives.
+//   history_swings/{year}-{manager}   earnings per swing (West/Spring/Summer/
+//                                     Fall), as the Records workbook published them
 //   history_field/{year}-{espnEventId}  full-field results (optional; needs the
 //                                     ESPN fetch), for league-vs-field stats
 //
@@ -49,6 +56,8 @@ export const HISTORY_COLLECTIONS = {
   rosters: 'history_rosters',
   drafts: 'history_drafts',
   transactions: 'history_transactions',
+  records: 'history_records',
+  swings: 'history_swings',
 };
 
 // Firestore caps a document at 1 MiB; refuse early with a message that names
@@ -204,4 +213,41 @@ export function buildLeagueDocs(data) {
     data: { season, ...t },
   }));
   return { rosters, drafts, transactions };
+}
+
+/**
+ * The league's published record book (scripts/history/records.json, from the
+ * Records workbook): champions 2011-2026, wins / non-start wins / finish tables,
+ * and swing totals 2013-2026. These are the league's own numbers, so they are
+ * stored as published and never recomputed — the reconstructed seasons are
+ * checked AGAINST them (scripts/test-history.mjs), not the other way round.
+ * Returns { records, swings } as arrays of { id, data }.
+ */
+export function buildRecordsDocs(rec) {
+  const seasons = new Set(rec.champions.map(c => c.season));
+  const records = [...seasons].sort().map(season => {
+    const c = rec.champions.find(x => x.season === season);
+    const y = String(season);
+    return {
+      id: String(season),
+      data: {
+        season,
+        champion: { managerId: managerId(c.manager), manager: c.manager, teamLabel: c.label, total: c.total, margin: c.margin },
+        managers: MANAGERS.map(m => ({
+          managerId: m.id, manager: m.name,
+          eventWins: rec.wins?.[m.name]?.[y] ?? null,
+          nonStartWins: rec.nonStartWins?.[m.name]?.[y] ?? null,
+          finish: rec.finish?.[m.name]?.[y] ?? null,
+        })),
+      },
+    };
+  });
+  const swings = rec.swings.map(w => ({
+    id: `${w.season}-${managerId(w.manager) ?? slug(w.team)}`,
+    data: {
+      season: w.season, managerId: managerId(w.manager), manager: w.manager, teamLabel: w.team,
+      tournaments: w.tournaments ?? null, west: w.west, spring: w.spring, summer: w.summer, fall: w.fall, total: w.total,
+    },
+  }));
+  return { records, swings };
 }

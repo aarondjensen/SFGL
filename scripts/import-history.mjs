@@ -21,7 +21,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { adminDb } from './_adminCreds.mjs';
-import { HISTORY_COLLECTIONS as C, HISTORY_DOC_LIMIT, buildSeasonDocs, buildFieldDocs, buildLeagueDocs } from '../api/_history.js';
+import { HISTORY_COLLECTIONS as C, HISTORY_DOC_LIMIT, buildSeasonDocs, buildFieldDocs, buildLeagueDocs, buildRecordsDocs } from '../api/_history.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dataDir = join(here, 'history', 'data');
@@ -63,6 +63,20 @@ for (const y of years) {
   }
 }
 players.forEach(p => writes.push({ col: C.players, ...p }));
+
+// Hand-sourced full results (events ESPN serves no field for) go in as field docs.
+const manual = JSON.parse(readFileSync(join(here, 'history', 'manual-results.json'), 'utf8'));
+for (const m of manual.filter(x => !only.length || only.includes(x.season))) {
+  buildFieldDocs({ season: m.season, events: [{ id: m.espnEventId, name: m.name, field: m.field.map(f => ({ id: null, amateur: false, rounds: [], ...f })) }] })
+    .forEach(d => writes.push({ col: C.field, ...d, data: { ...d.data, source: m.source, note: m.note } }));
+}
+
+// The record book spans 2011-2026 whatever seasons were asked for.
+if (!only.length) {
+  const rb = buildRecordsDocs(JSON.parse(readFileSync(join(here, 'history', 'records.json'), 'utf8')));
+  rb.records.forEach(d => writes.push({ col: C.records, ...d }));
+  rb.swings.forEach(d => writes.push({ col: C.swings, ...d }));
+}
 
 for (const w of writes) {
   const size = Buffer.byteLength(JSON.stringify(w.data));
