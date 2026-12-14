@@ -23,10 +23,25 @@ const restart = panel.slice(panel.indexOf('const handleRestart'), panel.indexOf(
 // Wiping first would leave the draft open while its board is deleted under it.
 test('restart leaves the drafting status BEFORE it deletes any pick', () => {
   assert.ok(restart.length > 50, 'handleRestart not found');
-  const status = restart.indexOf('DRAFT_STATUS.KEEPERS');
+  const status = restart.indexOf('DRAFT_STATUS.SETUP');
   const clear = restart.indexOf('clearPicks');
   assert.ok(status > -1 && clear > -1, 'restart must set the status and clear the picks');
   assert.ok(status < clear, 'status must change before the picks are cleared');
+});
+
+// Keepers are independent of the draft: reopening tagging would re-prompt every
+// manager for keepers they have already declared.
+test('restart does NOT reopen keeper tagging, and OffseasonBar only prompts in keepers/drafting', () => {
+  assert.ok(!/DRAFT_STATUS\.KEEPERS/.test(restart), 'restart must not set the keepers status');
+  const hook = code('src/hooks/useDraft.js');
+  assert.ok(/keepersOpen:\s*status === DRAFT_STATUS\.KEEPERS/.test(hook));
+  assert.ok(!/SETUP/.test(code('src/components/OffseasonBar.jsx')), 'the bar must stay silent in setup');
+});
+
+test('the commissioner can still edit keepers in any status, and cannot keep a drafted player', () => {
+  assert.ok(/LazyKeeperTagModal/.test(panel) && /setTagging\(id\)/.test(panel));
+  assert.ok(!/status[^;\n]*setTagging/.test(panel), 'Tag must not be gated on the draft status');
+  assert.ok(/has already been drafted/.test(panel), 'a keeper who is already drafted must be refused');
 });
 
 test('restart keeps the draft inputs: order, rounds, trades, keepers', () => {
