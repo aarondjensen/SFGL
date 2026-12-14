@@ -50,6 +50,7 @@ import { TournamentsView }  from './pages/TournamentsView';
 const LazyAdminView        = React.lazy(() => import('./pages/AdminView').then(m => ({ default: m.AdminView })));
 const LazyTransactionsView = React.lazy(() => import('./pages/TransactionsView').then(m => ({ default: m.TransactionsView })));
 const LazySeasonArchiveView = React.lazy(() => import('./pages/SeasonArchiveView').then(m => ({ default: m.SeasonArchiveView })));
+const LazyMoneyView = React.lazy(() => import('./pages/MoneyView').then(m => ({ default: m.MoneyView })));
 const LazyStatsView = React.lazy(() => import('./pages/StatsView').then(m => ({ default: m.StatsView })));
 
 // Account and Notifications are opened from the More menu and are closed on
@@ -126,7 +127,7 @@ const TABS = [
 // valid hash routes all the same — a deep link to #archive, or a reload while
 // it is open, must land back on it instead of silently falling through to
 // Standings — they just do not get a nav slot.
-const EXTRA_TAB_IDS = ['archive', 'stats'];
+const EXTRA_TAB_IDS = ['archive', 'stats', 'money'];
 
 const VALID_TAB_IDS = new Set([...TABS.map(t => t.id), ...EXTRA_TAB_IDS]);
 
@@ -1203,6 +1204,18 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
               <LazyStatsView />
             </Suspense>
           )}
+          {activeTab === 'money' && (
+            <Suspense fallback={<LazyFallback />}>
+              <LazyMoneyView
+                teams={resolvedTeams}
+                tournaments={safeTournaments}
+                transactions={safeTransactions}
+                settings={settings}
+                setSettings={updateSettings}
+                isCommissioner={isCommissioner}
+              />
+            </Suspense>
+          )}
           {activeTab === 'admin' && isCommissioner && (
             <Suspense fallback={<LazyFallback />}>
               <LazyAdminView
@@ -1390,7 +1403,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
                 minHeight: 48,
                 background: 'transparent',
                 borderRadius: 6,
-                color: (showMoreMenu || activeTab === 'archive' || activeTab === 'stats') ? white(0.98) : white(0.55),
+                color: (showMoreMenu || activeTab === 'archive' || activeTab === 'stats' || activeTab === 'money') ? white(0.98) : white(0.55),
                 cursor: 'pointer',
                 transition: 'color 0.18s',
               }}
@@ -1495,6 +1508,17 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
             >
               <BarChart3 style={{ width: 18, height: 18, opacity: 0.85 }} />
               <span>League history</span>
+            </button>
+
+            {/* Money — buy-in, swing and season winnings, and the side-bet
+                board. Read-only for guests; the commish edits in place. */}
+            <button
+              role="menuitem"
+              onClick={() => { setShowMoreMenu(false); setActiveTab('money'); }}
+              style={{ ...MORE_MENU_ITEM_STYLE, color: activeTab === 'money' ? colors.textGold : MORE_MENU_ITEM_STYLE.color }}
+            >
+              <DollarSign style={{ width: 18, height: 18, opacity: 0.85 }} />
+              <span>Money</span>
             </button>
 
             {/* Admin — the commish panel, and the only way into commish mode.

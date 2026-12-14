@@ -318,6 +318,10 @@ service cloud.firestore {
     match /tournaments/{doc}     { allow read: if signedIn(); allow write: if isCommish(); }
     match /league_settings/{doc} { allow read: if signedIn(); allow write: if isCommish(); }
 
+    // The betting board. Everyone reads (guests included — it is the league's
+    // own scoreboard); only the commissioner records and settles bets.
+    match /side_bets/{doc} { allow read: if signedIn(); allow write: if isCommish(); }
+
     // ── The draft ───────────────────────────────────────────────────────────
     // draft_state/{season} is league configuration — the round counts, the
     // reverse-standings order, the pick trades, the status. Commissioner-owned,

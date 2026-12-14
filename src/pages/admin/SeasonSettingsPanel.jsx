@@ -102,6 +102,9 @@ export const SeasonSettingsPanel = ({
     bonusR3Major:     settings?.bonusR3Major     ?? 120000,
     feeFA:            settings?.feeFA            ?? 1,
     feeWaiver:        settings?.feeWaiver        ?? 2,
+    // Money tab. 0 = not set yet; the tab shows "—" rather than $0 owed.
+    buyIn:            settings?.buyIn            ?? 0,
+    seasonPrize:      settings?.seasonPrize      ?? 0,
     rosterLimit:      settings?.rosterLimit      ?? 13,
     lineupSize:       settings?.lineupSize       ?? 5,
     maxLimitedStarts: settings?.maxLimitedStarts ?? 12,
@@ -572,6 +575,24 @@ export const SeasonSettingsPanel = ({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
                 {numInput('feeFA', 'Free Agent', 0, true)}
                 {numInput('feeWaiver', 'Waiver Claim', 0, true)}
+              </div>
+            </div>
+
+            <div>
+              <div style={{
+                fontFamily: fonts.sans,
+                fontSize: fontSize.xs,
+                fontWeight: 700,
+                letterSpacing: '1px',
+                textTransform: 'uppercase',
+                color: colors.textGold,
+                marginBottom: 8,
+              }}>
+                Buy-in &amp; Season Prize
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                {numInput('buyIn', 'Season Buy-in', 0, true)}
+                {numInput('seasonPrize', 'Season Winner', 0, true)}
               </div>
             </div>
 

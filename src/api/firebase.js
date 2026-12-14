@@ -22,6 +22,7 @@
  *   draft_state        → /draft_state/{season}
  *   draft_picks        → /draft_picks/{season}-{overall}
  *   sfgl_data          → /sfgl_data/{key}
+ *   side_bets          → /side_bets/{autoId}
  *
  * RETIRED: /liv_roster/ and the `is_liv` player field. LIV no longer exists as a
  * league concept; stray `is_liv` values left on player docs are ignored.
@@ -1358,6 +1359,39 @@ export const settingsApi = {
       (err) => console.error('[subscribe:league_settings] firestore error:', err)
     );
   },
+};
+
+// ============================================================================
+// SIDE BETS API
+// ============================================================================
+// The betting board that used to live in the "SFGL Side Action" sheet. One
+// document per bet, shaped for api/_money.js:
+//
+//   { season, title, result: 'pending'|'for'|'against'|'push',
+//     for: [{teamId, stake}], against: [{teamId, stake}], createdAt }
+//
+// Commish-write, everyone reads (firestore.rules). Sorted in JS — ordering by
+// createdAt in the query would silently drop any bet imported without one.
+export const sideBetsApi = {
+  subscribe(callback) {
+    return onSnapshot(
+      collection(db, 'side_bets'),
+      (snap) => {
+        try {
+          callback(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+        } catch (e) {
+          console.error('[subscribe:side_bets] handler error:', e);
+        }
+      },
+      (err) => console.error('[subscribe:side_bets] firestore error:', err)
+    );
+  },
+  async add(bet) {
+    const ref = await addDoc(collection(db, 'side_bets'), { ...bet, createdAt: Date.now() });
+    return ref.id;
+  },
+  async update(id, patch) { await updateDoc(doc(db, 'side_bets', id), patch); },
+  async remove(id)        { await deleteDoc(doc(db, 'side_bets', id)); },
 };
 
 // ============================================================================
