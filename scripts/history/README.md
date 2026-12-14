@@ -1,0 +1,43 @@
+# League history rebuild
+
+Pipeline that produced `scripts/history/data/<year>.json` (2015-2026) and the
+Firestore `history_*` collections (layout: `api/_history.js`).
+
+```
+extract_sheets.py   season .xlsx  ->  <sheets>/<year>.json   (lineups + whatever values survive)
+fetch-espn.mjs      ESPN          ->  <espn>/<year>.json     (full-field results; NODE_USE_ENV_PROXY=1)
+reconstruct.mjs     both          ->  scripts/history/data/  (committed)
+../import-history.mjs  data/      ->  Firestore              (dry run unless --apply)
+```
+
+`python3 -I scripts/history/extract_sheets.py <dir of YYYY.xlsx> <out> [years]`
+Export each workbook from Drive as xlsx first. **Do not commit the exports:** the
+2018/2020/2021 `Rosters` tabs hold plaintext logins in row 1.
+
+## Why a rebuild was needed
+Per-event tabs were live `IMPORTHTML` pulls from pgatour.com and decayed to
+`#N/A` (2018 entirely, 2019 back half, 2023-2025). Lineups survive as names, so
+results are recomputed from ESPN: value = earnings + round-leader bonuses.
+
+## Rules applied (and checked against the healthy seasons)
+- Bonuses 10/20/30k through 2023, 20/40/60k from 2024 (Schedule Data); majors x2.
+- Round leader = ESPN per-round position 1 (ties pay); strokes fallback for old seasons.
+- Cut rule via `cutRuleForfeit` (`api/_rules.js`): earnings zeroed, bonuses kept.
+- Where the sheet still has a number it wins (`source: "sheet"`); the ESPN figure
+  is kept beside it (`rebuilt`) and `disagrees` flags a difference > $2.
+
+## Validation (healthy years, rebuild vs the league's own sheet totals)
+Team-event totals matching: 2015 165/180, 2016 161/175, 2017 174/175, 2019 76/78,
+2020 108/116, 2021 148/157, 2022 149/158, 2026 156/160 — misses are mostly match
+play / team events and sheet-side typos. Season champions match the Records
+workbook in every year checked (`scripts/test-history.mjs`).
+
+## Known gaps
+- WGC Match Play and Zurich team events: ESPN serves no competitors, so those
+  events carry lineups but no values where the sheet is also gone (2018: both;
+  2023: Match Play). 2018 Lutz is $824k short of the published total for this reason.
+- 2023/2024 champions are +$60k and 2025 TJ -$40k / Josh +$60k vs published: one
+  round-leader bonus each, almost certainly a mulligan forfeit the lineup tabs
+  do not show.
+- 2019 Tour Championship (and later) is a FedEx staggered start; flagged `staggered-start`.
+- Not yet archived: rosters, drafts, transactions, fees/swing awards, Records totals 2011-2014.
