@@ -18,10 +18,11 @@ import { COMMISSIONER_ACTIONS, requireCommissioner } from './_cronAuth.js';
 import { handleSyncCronSchedule } from './_cronSync.js';
 import { NameSet, namesMatch, auditNames, suggestMatches, SUSPECTED_MISMATCH_SCORE } from './_playerNames.js';
 import {
-  SEASON, getETNow, abbreviateName, waiverCutoff, getTournamentLockHourET, getTeeTimeLockMs,
-  isTournamentWeekOver, tournamentWeekEnd, resolveTxTeam,
+  SEASON, NEXT_SEASON, getETNow, abbreviateName, waiverCutoff, getTournamentLockHourET, getTeeTimeLockMs,
+  isTournamentWeekOver, tournamentWeekEnd, resolveTxTeam, formatETDateTime,
 } from './_league.js';
 import { buildPlayerAttributeIndex, hydratePlayer } from './_registry.js';
+import { DRAFT_STATUS, KEEPER_SLOTS, reminderDue } from './_draft.js';
 import { scoringStarters, lineupFor, cutRuleForfeit, eligibleStarters, finishPositions } from './_rules.js';
 import {
   getSegmentForTournament, computeSwingAward, buildEffectiveRoster,
@@ -1610,6 +1611,103 @@ async function handlePgatStats(res) {
   });
 }
 
+// ── Action: offseason-reminder ──────────────────────────────────────────────
+//
+// Tells managers 24 hours before the keeper declaration deadline and 24 hours
+// before the draft. The dates live on draft_state/{NEXT_SEASON}
+// (keeperDeadline, draftDate — ISO instants the commissioner sets in the
+// Season Rollover panel), and the window rule is reminderDue in _draft.js so
+// the test and this handler cannot disagree about it.
+//
+// Idempotent by DATE: draft_state.remindersSent.{keeper,draft} records the
+// instant a reminder went out for. A second ping inside the window is a no-op,
+// and the commissioner moving an event re-arms it, because the reminder that
+// already went out named the wrong time.
+//
+// A keeper reminder only goes out while tagging is open and a draft reminder
+// only while the room is still closed — an event that has already happened
+// (or been skipped) must not nag.
+//
+// Requires a cron-job.org job pinging ?action=offseason-reminder roughly
+// hourly (auth: Bearer CRON_SECRET), like the other scheduler actions. An hourly
+// ping means a reminder lands within an hour of the 24-hour mark.
+async function handleOffseasonReminder(res) {
+  const ref = db.collection('draft_state').doc(String(NEXT_SEASON));
+  const snap = await ref.get();
+  if (!snap.exists) return res.json({ status: 'no_offseason' });
+  const state = snap.data();
+  const sent = state.remindersSent || {};
+  const now = Date.now();
+
+  const due = [];
+  if (state.status === DRAFT_STATUS.KEEPERS
+      && reminderDue({ at: state.keeperDeadline, now, sentFor: sent.keeper })) {
+    due.push({ key: 'keeper', at: state.keeperDeadline });
+  }
+  if ((state.status === DRAFT_STATUS.KEEPERS || state.status === DRAFT_STATUS.FINALIZED)
+      && reminderDue({ at: state.draftDate, now, sentFor: sent.draft })) {
+    due.push({ key: 'draft', at: state.draftDate });
+  }
+  if (!due.length) return res.json({ status: 'nothing_due' });
+
+  const settings = await loadSettings();
+  const teams = await loadTeams();
+  const managerEmails = await getEmailMap(settings, teams);
+  const results = [];
+
+  for (const ev of due) {
+    const when = formatETDateTime(ev.at);
+    for (const team of teams) {
+      let title; let body; let subject; let heading; let line;
+      if (ev.key === 'keeper') {
+        const tagged = KEEPER_SLOTS.filter(slot => team.keepers?.[slot]).length;
+        title = '🏷️ Keeper declaration closes tomorrow';
+        body = tagged >= KEEPER_SLOTS.length
+          ? `Your keepers are set. You can still change them until ${when}.`
+          : `You've tagged ${tagged} of ${KEEPER_SLOTS.length} keepers. Declaration closes ${when}.`;
+        subject = `🏷️ ${NEXT_SEASON} keepers — declaration closes ${when}`;
+        heading = 'Keeper Declaration Closes Tomorrow';
+        line = body;
+      } else {
+        const released = state.status === DRAFT_STATUS.FINALIZED;
+        title = '📋 The draft is tomorrow';
+        body = released
+          ? `The ${NEXT_SEASON} draft opens ${when}. The pool is out — get your board ready.`
+          : `The ${NEXT_SEASON} draft opens ${when}. Keepers lock first, then the pool is released.`;
+        subject = `📋 ${NEXT_SEASON} draft — ${when}`;
+        heading = 'The Draft Is Tomorrow';
+        line = body;
+      }
+      const entry = { team: team.name, event: ev.key };
+      try {
+        const pushResult = await sendPushToTeam({
+          teamId: team.id, event: 'offseason', title, body, deepLink: `#rosters/${encodeURIComponent(team.id)}`,
+        });
+        entry.pushSent = pushResult.sent;
+      } catch (err) { entry.pushError = err.message; }
+      const email = managerEmails[team.name];
+      if (email && isEventEnabled(team.notificationPrefs, 'offseason', 'email')) {
+        try {
+          await sendEmail(email, subject, wrap(
+            `<h2 style="font-family:${FONT_STACK};font-size:18px;font-weight:600;color:#ffffff;margin:0 0 12px;letter-spacing:0.5px;">${esc(heading)}</h2>`
+            + `<p style="font-family:${FONT_STACK};font-size:13px;color:rgba(255,255,255,0.75);margin:0 0 20px;">${esc(line)}</p>`
+            + `<a href="https://sfglgolf.com" style="display:inline-block;padding:10px 24px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.3);border-radius:4px;color:#ffffff;text-decoration:none;font-weight:600;font-size:13px;font-family:${FONT_STACK};letter-spacing:0.5px;">Open SFGL →</a>`,
+          ));
+          entry.emailSent = true;
+        } catch (err) { entry.emailError = err.message; }
+      }
+      results.push(entry);
+    }
+  }
+
+  // Stamped AFTER the sends, per event, so a crash mid-loop re-sends rather
+  // than silently dropping a reminder.
+  const stamp = {};
+  due.forEach(ev => { stamp[ev.key] = ev.at; });
+  await ref.set({ remindersSent: stamp }, { merge: true });
+  return res.json({ status: 'sent', events: due.map(d => d.key), results });
+}
+
 // ── Action: owgr-rankings ───────────────────────────────────────────────────
 //
 // Refreshes OWGR world rankings from apiweb.owgr.com. Mirrors what
@@ -2523,6 +2621,7 @@ async function handleResyncLegacyTournaments(res) {
 // silence matters enough to record.
 const SCHEDULER_ACTIONS = new Set([
   'waivers', 'process-results', 'owgr-rankings', 'lineup-reminder', 'lead-watch', 'field-check',
+  'offseason-reminder',
 ]);
 
 export default async function handler(req, res) {
@@ -2568,10 +2667,11 @@ export default async function handler(req, res) {
       case 'field-check':       return await handleFieldCheck(res);
       case 'name-audit':        return await handleNameAudit(res);
       case 'owgr-rankings':     return await handleOwgrRankings(res);
+      case 'offseason-reminder': return await handleOffseasonReminder(res);
       case 'sync-cron-schedule': return await handleSyncCronSchedule(req, res);
       case 'resync-legacy-tournaments': return await handleResyncLegacyTournaments(res);
       case 'stamp-commissioner': return await handleStampCommissioner(req, res);
-      default:                  return res.status(400).json({ error: 'Unknown action. Use ?action=waivers|lineup-reminder|process-results|notify-results|pgat-stats|lead-watch|field-check|name-audit|owgr-rankings|sync-cron-schedule|resync-legacy-tournaments' });
+      default:                  return res.status(400).json({ error: 'Unknown action. Use ?action=waivers|lineup-reminder|process-results|notify-results|pgat-stats|lead-watch|field-check|name-audit|owgr-rankings|offseason-reminder|sync-cron-schedule|resync-legacy-tournaments' });
     }
   };
 

@@ -8,17 +8,23 @@
 // who opens the app on Standings in November has to find out that the draft
 // has started, and a banner that only exists on one tab does not tell them.
 //
-// The bar renders NOTHING outside the rollover window (draft status `keepers`
-// or `drafting`), which is most of the year. Both sheets it opens are
+// The bar renders NOTHING outside the rollover window (draft status `keepers`,
+// `finalized` or `drafting`), which is most of the year. Its three faces:
+//
+//   keepers    tag your keepers — with the deadline and a countdown
+//   finalized  keepers are locked and the rest of the league is back in the
+//              pool; the draft room is not open yet. Browse the pool and
+//              build your board
+//   drafting   the room is open: you are on the clock, or someone is Both sheets it opens are
 // React.lazy: a manager who never opens them never downloads them, and the
 // first-load budget guard (scripts/test-bundle-budget.mjs) asserts the set of
 // chunks on the critical path, so a static import here would fail the build's
 // own test rather than quietly costing every visitor the draft room.
 // ============================================================================
 
-import { useState, useMemo, Suspense, lazy } from 'react';
-import { NEXT_SEASON } from '../../api/_league.js';
-import { DRAFT_STATUS, KEEPER_SLOTS, pickLabel } from '../../api/_draft.js';
+import { useState, useMemo, useEffect, Suspense, lazy } from 'react';
+import { NEXT_SEASON, formatETDateTime, formatCountdown } from '../../api/_league.js';
+import { DRAFT_STATUS, KEEPER_SLOTS, pickLabel, keeperStatus } from '../../api/_draft.js';
 import { useDraft } from '../hooks/useDraft';
 import { useDialog } from '../pages/DialogContext';
 import { draftApi } from '../api/firebase';
@@ -35,6 +41,15 @@ export const OffseasonBar = ({
   const dialog = useDialog();
   const draft = useDraft(NEXT_SEASON);
   const [sheet, setSheet] = useState(null);   // null | 'keepers' | 'draft'
+
+  // The countdown is the one thing on this bar that changes without any data
+  // changing, so it gets a minute tick of its own rather than going stale on a
+  // phone left open overnight.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick(t => t + 1), 60000);
+    return () => clearInterval(id);
+  }, []);
 
   const myTeam = useMemo(
     () => teams.find(t => (t.id || t.name) === loggedInTeamId) || null,
@@ -62,6 +77,9 @@ export const OffseasonBar = ({
   );
 
   const myTagged = KEEPER_SLOTS.filter(s => myTeam?.keepers?.[s]).length;
+  // Limited players the new season has already aged past the ceiling. Said on
+  // the banner, before anyone opens the sheet, because they cannot be kept.
+  const myAgedOut = myRoster.filter(p => keeperStatus(p).agedOut).length;
   const teamName = (id) => teams.find(t => (t.id || t.name) === id)?.name || id;
 
   const saveKeepers = async (keepers) => {
@@ -105,19 +123,37 @@ export const OffseasonBar = ({
   };
 
   // Most of the year there is no rollover in progress and this is invisible.
-  if (draft.loading || (!draft.keepersOpen && !draft.drafting)) return null;
+  if (draft.loading || (!draft.keepersOpen && !draft.finalized && !draft.drafting)) return null;
 
   const keepersMode = draft.status === DRAFT_STATUS.KEEPERS;
-  const myClock = draft.onTheClock && draft.onTheClock.teamId === loggedInTeamId;
+  const finalizedMode = draft.status === DRAFT_STATUS.FINALIZED;
+  const myClock = !finalizedMode && draft.onTheClock && draft.onTheClock.teamId === loggedInTeamId;
   const accent = keepersMode ? colors.textGold : colors.earningsGreen;
+
+  const deadline = draft.state?.keeperDeadline;
+  const draftDate = draft.state?.draftDate;
+  const left = (iso) => { const c = formatCountdown(iso); return c ? ` · ${c} left` : ' · closed'; };
 
   const headline = keepersMode
     ? (myTeam
         ? `${NEXT_SEASON} keepers — ${myTagged} of ${KEEPER_SLOTS.length} tagged`
         : `${NEXT_SEASON} keepers are open`)
-    : draft.onTheClock
-      ? `${pickLabel(draft.onTheClock)} — ${myClock ? 'you are on the clock' : `${teamName(draft.onTheClock.teamId)} on the clock`}`
-      : `${NEXT_SEASON} draft — every pick is in`;
+    : finalizedMode
+      ? `${NEXT_SEASON} draft pool is out`
+      : draft.onTheClock
+        ? `${pickLabel(draft.onTheClock)} — ${myClock ? 'you are on the clock' : `${teamName(draft.onTheClock.teamId)} on the clock`}`
+        : `${NEXT_SEASON} draft — every pick is in`;
+
+  const subline = keepersMode
+    ? [
+        deadline ? `Declaration closes ${formatETDateTime(deadline)}${left(deadline)}` : null,
+        myAgedOut ? `${myAgedOut} of your players ${myAgedOut === 1 ? 'has' : 'have'} aged out and can't be kept` : null,
+      ].filter(Boolean).join(' · ')
+    : finalizedMode
+      ? (draftDate
+          ? `Draft room opens ${formatETDateTime(draftDate)}${formatCountdown(draftDate) ? ` · ${formatCountdown(draftDate)} to go` : ''}`
+          : 'Keepers are final — the draft room opens soon')
+      : '';
 
   return (
     <>
@@ -135,7 +171,7 @@ export const OffseasonBar = ({
             fontFamily: fonts.sans, fontSize: fontSize.xs, fontWeight: 700,
             letterSpacing: '1.6px', textTransform: 'uppercase', color: accent,
           }}>
-            Offseason
+            {keepersMode ? 'Keeper declaration · open' : finalizedMode ? 'Offseason · pool released' : 'Offseason'}
           </div>
           <div style={{
             fontFamily: fonts.sans, fontSize: fontSize.base, color: colors.textPrimary,
@@ -143,6 +179,11 @@ export const OffseasonBar = ({
           }}>
             {headline}
           </div>
+          {subline && (
+            <div style={{ fontFamily: fonts.sans, fontSize: fontSize.sm, color: colors.textSecondary, marginTop: 2 }}>
+              {subline}
+            </div>
+          )}
         </div>
         <button
           type="button"
@@ -159,7 +200,7 @@ export const OffseasonBar = ({
             opacity: (keepersMode && !myTeam) ? 0.4 : 1,
           }}
         >
-          {keepersMode ? 'Tag keepers' : 'Open draft'}
+          {keepersMode ? 'Tag keepers' : finalizedMode ? 'View pool' : 'Open draft'}
         </button>
       </div>
 

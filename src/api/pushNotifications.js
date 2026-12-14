@@ -480,6 +480,9 @@ export const NOTIFICATION_EVENTS = [
   // or withdrawn after you set it). Re-notifies only when your out-of-field
   // set changes, so it never nags.
   { key: 'fieldCheck',      label: 'Player not in field',  desc: "A starter isn't in this week's tournament field", batch: 5, default: true },
+  // offseason — fires from the scheduled cron (?action=offseason-reminder) 24
+  // hours before the keeper declaration deadline and 24 hours before the draft.
+  { key: 'offseason',       label: 'Keeper & draft reminders', desc: '24 hours before keeper declaration closes and before the draft', batch: 6, default: true },
 ];
 
 /**

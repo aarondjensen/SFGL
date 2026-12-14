@@ -26,7 +26,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
 import { useDialog } from './DialogContext';
-import { theme, colors, fonts, fontSize, steel, white, green } from '../theme.js';
+import { theme, colors, fonts, fontSize, steel, white, green, red } from '../theme.js';
 import { activatable } from '../utils/a11y';
 import { KEEPER_SLOTS, keeperStatus, effectiveStars } from '../../api/_draft.js';
 
@@ -52,7 +52,11 @@ const PlayerRow = ({ player, slot, selected, onSelect }) => {
   const status = keeperStatus(player);
   const slotStatus = status[slot];
   const eligible = slotStatus.eligible;
-  const stars = effectiveStars(player);
+  // An aged-out player's count has run PAST the ceiling (the new season already
+  // advanced him), so a literal badge would show four stars beside a name that
+  // is locked for having served three. Capped at the ceiling for display.
+  const stars = Math.min(effectiveStars(player), status.maxYears);
+  const lockedOut = !eligible;
 
   return (
     <div
@@ -67,9 +71,14 @@ const PlayerRow = ({ player, slot, selected, onSelect }) => {
         borderRadius: 4,
         marginBottom: 4,
         cursor: eligible ? 'pointer' : 'default',
-        opacity: eligible ? 1 : 0.45,
-        background: selected ? green(0.12) : white(0.03),
-        border: `1px solid ${selected ? green(0.45) : colors.borderSubtle}`,
+        opacity: eligible ? 1 : 0.6,
+        // Hatched and red-edged, not merely dimmed: a greyed row reads as "not
+        // loaded yet", and a manager has to see at a glance WHICH of their
+        // players cannot be kept.
+        background: selected ? green(0.12)
+          : lockedOut ? `repeating-linear-gradient(135deg, ${red(0.06)} 0 6px, transparent 6px 12px)`
+          : white(0.03),
+        border: `1px solid ${selected ? green(0.45) : lockedOut ? red(0.3) : colors.borderSubtle}`,
         transition: 'background 0.15s, border-color 0.15s',
       }}
     >
@@ -88,16 +97,15 @@ const PlayerRow = ({ player, slot, selected, onSelect }) => {
         </div>
         <div style={{ fontFamily: fonts.sans, fontSize: fontSize.xs, color: colors.textMuted, marginTop: 1 }}>
           {!eligible
-            ? slotStatus.reason
+            ? <span style={{ color: colors.danger }}>🔒 {slotStatus.reason}</span>
             : slot === 'limited'
-              // What keeping him costs in years, stated before the tag is
+              // The year he would be in if kept, stated before the tag is
               // saved rather than discovered a season later when he runs out.
               ? status.unlimitedYearExpiring
                 // Blue is a one-year option and this is the year it has to be
-                // exercised. Saying only what he would BECOME buries the part
-                // that costs a manager a player.
-                ? `His blue year is up — keep him → year ${slotStatus.starsIfKept} of ${status.maxYears}, or he returns to the draft with nothing`
-                : `Year ${status.years} → ${slotStatus.starsIfKept} of ${status.maxYears}`
+                // exercised.
+                ? `keep him → year ${slotStatus.starsIfKept} of ${status.maxYears}`
+                : `Year ${slotStatus.starsIfKept} of ${status.maxYears}${slotStatus.starsIfKept === status.maxYears ? ' · final season' : ''}`
               : 'Tagged blue · counts as his first year of service'}
         </div>
       </div>
@@ -108,7 +116,7 @@ const PlayerRow = ({ player, slot, selected, onSelect }) => {
         border: `1px solid ${selected ? green(0.9) : white(0.18)}`,
         color: '#fff', fontSize: fontSize.xs, fontWeight: 900, lineHeight: 1,
       }}>
-        {selected ? '✓' : ''}
+        {selected ? '✓' : lockedOut ? '🔒' : ''}
       </div>
     </div>
   );

@@ -319,6 +319,7 @@ export const AdminView = ({
     : draft.status === DRAFT_STATUS.DRAFTING ? (draft.onTheClock
         ? `${pickLabel(draft.onTheClock)} on the clock`
         : 'Every pick is in')
+    : draft.status === DRAFT_STATUS.FINALIZED ? 'Keepers final — open the draft room when ready'
     : draft.status === DRAFT_STATUS.KEEPERS  ? `${teamsMissingKeepers} team${teamsMissingKeepers === 1 ? '' : 's'} still tagging`
     : `Keepers, the draft, and rolling into ${NEXT_SEASON}`;
 
