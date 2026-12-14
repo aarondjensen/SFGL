@@ -4,7 +4,7 @@
 // under a key the stats section never reads, or a rebuild drifting away from
 // the league's own published totals.
 import { readFileSync, readdirSync } from 'node:fs';
-import { managerTable, seasonStandings, eventWinner } from '../api/_historyStats.js';
+import { managerTable, seasonStandings, eventWinner, SWING_QUIRKS, playerCareer, favouriteGolfers, searchPlayers, managerProfile, draftBoard, rosterRows, transactionLog, finishRank } from '../api/_historyStats.js';
 import { buildFieldDocs, buildRecordsDocs, buildLeagueDocs, buildSeasonDocs, MANAGERS, HISTORY_COLLECTIONS, HISTORY_DOC_LIMIT, eventKey, lineKey } from '../api/_history.js';
 
 let pass = 0, fail = 0;
@@ -88,7 +88,7 @@ for (const r of rb.records) {
 // Known: the Swings tab's 2015 Josh Fano row is exactly $1,000,000 under both
 // the 2015 workbook's event totals and an independent ESPN rebuild (16.00M
 // before match play, whose sheet value adds ~0.32M). A typo in one swing cell.
-const PUBLISHED_TYPOS = new Set(['2015-josh-fano']);
+const PUBLISHED_TYPOS = new Set(Object.keys(SWING_QUIRKS)); // shared with the Stats page's footnote
 for (const w of rb.swings) {
   const y = w.data.season;
   if (y < 2015 || PUBLISHED_TYPOS.has(w.id)) continue;
@@ -116,6 +116,78 @@ check('2025 standings: TJ first', seasonStandings(swDocs, 2025)[0].manager === '
 const ev25 = buildSeasonDocs(JSON.parse(readFileSync(new URL('2025.json', dir), 'utf8'))).events[0].data;
 check('eventWinner picks the biggest team total', eventWinner(ev25).total === Math.max(...ev25.teams.map(t => t.total ?? 0)));
 check('collection names are history_-prefixed (isolated from live data)', Object.values(HISTORY_COLLECTIONS).every(c => c.startsWith('history_')));
+
+// ── player explorer ──────────────────────────────────────────────────────────
+const built = files.map(f => buildSeasonDocs(JSON.parse(readFileSync(new URL(f, dir), 'utf8'))));
+const allLines = built.flatMap(b => b.lines.map(l => ({ id: l.id, ...l.data })));
+const allEvents = built.flatMap(b => b.events.map(e => ({ id: e.id, ...e.data })));
+const allPlayers = built.flatMap(b => b.players.map(p => ({ id: p.id, ...p.data })));
+const merged = new Map();
+for (const p of allPlayers) { const m = merged.get(p.id); if (m) m.seasons = [...new Set([...m.seasons, ...p.seasons])]; else merged.set(p.id, { ...p }); }
+const players = [...merged.values()];
+
+const schef = searchPlayers(players, 'scheffler');
+check('search: "scheffler" finds Scottie Scheffler first', schef[0]?.name === 'Scottie Scheffler');
+check('search: partial "scheff" finds him (typeahead)', searchPlayers(players, 'scheff').some(p => p.name === 'Scottie Scheffler'));
+check('search: diacritics - "ludvig aberg" finds Ludvig Åberg', searchPlayers(players, 'ludvig aberg').some(p => /berg$/.test(p.name) && /^Ludvig/.test(p.name)));
+check('search: one-letter query returns nothing', searchPlayers(players, 's').length === 0);
+const nicolas = players.find(p => /^Nicolas Echavarria$/.test(p.name));
+if (nicolas) check('search: nickname "Nico Echavarria" resolves to Nicolas (namesMatch)', searchPlayers(players, 'Nico Echavarria')[0]?.id === nicolas.id);
+
+const sch = schef[0];
+const schLines = allLines.filter(l => l.playerId === sch.id);
+const car = playerCareer(schLines);
+check('career: starts equal the golfer\'s lines', car.total.starts === schLines.length && car.total.starts > 20);
+check('career: manager pairs sum to the total (starts, value, earnings)',
+  car.pairs.reduce((n, p) => n + p.starts, 0) === car.total.starts &&
+  Math.abs(car.pairs.reduce((n, p) => n + p.value, 0) - car.total.value) < 1 &&
+  Math.abs(car.pairs.reduce((n, p) => n + p.earnings, 0) - car.total.earnings) < 1);
+check('career: played <= starts, wins <= top10 <= played', car.total.played <= car.total.starts && car.total.wins <= car.total.top10 && car.total.top10 <= car.total.played);
+check('career: forfeits counted only from teamForfeit lines', car.total.forfeits === schLines.filter(l => l.teamForfeit).length);
+check('finishRank parses ties and non-numeric', finishRank('T34') === 34 && finishRank('1') === 1 && finishRank('-') === null && finishRank(null) === null);
+check('every player id in lines resolves to a history_players doc', allLines.filter(l => l.playerId).every(l => merged.has(l.playerId)));
+check('every line has the fields the id/manager queries filter on', allLines.every(l => 'playerId' in l && 'managerId' in l && 'season' in l));
+
+// ── manager detail ───────────────────────────────────────────────────────────
+for (const m of MANAGERS) {
+  const pr = managerProfile(m.id, recDocs, swDocs, allEvents);
+  check(`${m.name}: a row for every record-book year`, pr.seasons.length === 16);
+  check(`${m.name}: champion rows match the title list`, pr.seasons.filter(s => s.champion).map(s => s.season).sort().join() === mt.find(x => x.managerId === m.id).titles.join());
+  check(`${m.name}: swing splits present from 2013`, pr.seasons.filter(s => s.season >= 2013).every(s => s.west != null));
+  check(`${m.name}: best events descend, worst ascend`, pr.best.every((e, i) => i === 0 || pr.best[i - 1].total >= e.total) && pr.worst.every((e, i) => i === 0 || pr.worst[i - 1].total <= e.total));
+  // Head-to-head must be antisymmetric: my wins over X are X's losses to me.
+  for (const h of pr.h2h) {
+    const back = managerProfile(h.managerId, recDocs, swDocs, allEvents).h2h.find(x => x.managerId === m.id);
+    check(`${m.name} vs ${h.manager}: record mirrors`, back.seasons.w === h.seasons.l && back.seasons.l === h.seasons.w && back.events.w === h.events.l && back.events.t === h.events.t);
+  }
+  const fav = favouriteGolfers(allLines.filter(l => l.managerId === m.id), 5);
+  check(`${m.name}: favourites ranked by starts`, fav.length === 5 && fav.every((g, i) => i === 0 || fav[i - 1].starts >= g.starts));
+}
+const josh = managerProfile('josh-fano', recDocs, swDocs, allEvents);
+check('2015 Josh Fano swing row is flagged as a known source typo', josh.seasons.find(s => s.season === 2015).quirk?.delta === -1_000_000 && josh.h2h.every(h => h.quirk));
+check('a manager with no quirk season carries no flag', managerProfile('dave-lutz', recDocs, swDocs, allEvents).seasons.every(s => !s.quirk));
+
+// ── drafts, rosters, transactions ────────────────────────────────────────────
+const lg = y => buildLeagueDocs(JSON.parse(readFileSync(new URL(`./history/league/${y}.json`, import.meta.url), 'utf8')));
+const d2020 = draftBoard(lg(2020).drafts.map(d => ({ id: d.id, ...d.data })));
+check('2020 draft is a round grid: no overall order', d2020.ordered === false && d2020.rounds.length === 10 && d2020.rounds.every(r => r.picks.length === 5));
+const d2024 = draftBoard(lg(2024).drafts.map(d => ({ id: d.id, ...d.data })));
+check('2024 draft is ordered by overall pick, rounds ascending', d2024.ordered && d2024.rounds.flatMap(r => r.picks.map(p => p.overall)).every((n, i, a) => i === 0 || a[i - 1] < n));
+check('2022 draft marks keepers', draftBoard(lg(2022).drafts.map(d => d.data)).keepers === 10);
+const r2015 = rosterRows(lg(2015).rosters.map(r => ({ id: r.id, ...r.data })));
+check('rosters follow manager order and flag recorded starts', r2015.map(r => r.managerId).join() === MANAGERS.map(m => m.id).join() && r2015.some(r => r.hasStarts));
+check('rosters list higher keeper stars first', r2015.every(r => r.players.every((p, i) => i === 0 || (r.players[i - 1].keeper ?? 0) >= (p.keeper ?? 0))));
+check('2024 rosters carry no starts, and say so', rosterRows(lg(2024).rosters.map(r => r.data)).every(r => !r.hasStarts));
+for (const y of [2015, 2019, 2026]) {
+  const tx = lg(y).transactions.map(t => ({ id: t.id, ...t.data }));
+  const log = transactionLog(tx);
+  check(`${y} transactions: per-manager moves and fees sum to the log`, log.byManager.reduce((n, m) => n + m.moves, 0) === tx.length && Math.abs(log.byManager.reduce((n, m) => n + m.fees, 0) - log.totalFees) < 0.05);
+}
+
+// ── read-side query patterns (no composite index; no server-side ordering) ───
+const api = readFileSync(new URL('../src/api/historyApi.js', import.meta.url), 'utf8');
+check('historyApi never orders server-side (Firestore drops docs missing the field)', !/orderBy/.test(api));
+check('lines are only ever read through an equality filter', !/\(C\.lines\)|collection\(db, C\.lines\)/.test(api) && /all\(C\.lines, where\('playerId', '==',/.test(api) && /all\(C\.lines, where\('managerId', '==',/.test(api));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

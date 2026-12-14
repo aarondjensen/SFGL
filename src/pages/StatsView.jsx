@@ -11,6 +11,9 @@
 // the workbook's values where they survived and an ESPN rebuild where they did
 // not. Nothing here writes — firestore.rules makes these collections read-only.
 //
+// Tabs: Champions, Managers (tap one for their full history), Players (search
+// any golfer; one query per golfer) and Seasons (results, draft, rosters, moves).
+//
 // Two honest limits are shown rather than hidden: earnings cover only 2013+
 // (the swing table's range), and an average finish rests on however many years
 // the record book has a finish for.
@@ -19,29 +22,17 @@
 import { useState, useEffect, useMemo } from 'react';
 import { historyApi } from '../api/historyApi';
 import { managerTable, seasonStandings, eventWinner } from '../../api/_historyStats.js';
+import { activatable } from '../utils/a11y.js';
 import { TeamName } from '../components/TeamName';
-import { theme, colors, fonts, fontSize, white } from '../theme.js';
+import { theme, colors, fontSize } from '../theme.js';
+import { money, cell, muted } from './stats/helpers.js';
+import { Row, Pills } from './stats/shared.jsx';
+import { PlayerExplorer } from './stats/PlayerExplorer.jsx';
+import { ManagerDetail } from './stats/ManagerDetail.jsx';
+import { DraftTab, RostersTab, MovesTab } from './stats/SeasonDetail.jsx';
 
-const TABS = [['champions', 'Champions'], ['managers', 'Managers'], ['seasons', 'Seasons']];
-
-const money = (n) => {
-  const v = Number(n) || 0;
-  if (v >= 1_000_000) return '$' + (v / 1_000_000).toFixed(2) + 'M';
-  if (v >= 1_000)     return '$' + Math.round(v / 1_000) + 'k';
-  return '$' + Math.round(v);
-};
-
-const cell = { fontFamily: fonts.sans, fontSize: fontSize.sm, color: colors.textSecondary };
-const muted = { fontFamily: fonts.sans, fontSize: fontSize.xs, color: colors.textMuted };
-
-const Row = ({ children, gold }) => (
-  <div style={{
-    display: 'flex', alignItems: 'center', gap: 8, padding: '9px 11px', marginBottom: 3, borderRadius: 4,
-    background: gold ? white(0.05) : white(0.025), border: `1px solid ${gold ? white(0.14) : colors.borderSubtle}`,
-  }}>
-    {children}
-  </div>
-);
+const TABS = [['champions', 'Champions'], ['managers', 'Managers'], ['players', 'Players'], ['seasons', 'Seasons']];
+const SEASON_TABS = [['results', 'Results'], ['draft', 'Draft'], ['rosters', 'Rosters'], ['moves', 'Moves']];
 
 // ── Champions ───────────────────────────────────────────────────────────────
 const ChampionsTab = ({ records }) => {
@@ -66,12 +57,12 @@ const ChampionsTab = ({ records }) => {
 };
 
 // ── Managers ────────────────────────────────────────────────────────────────
-const ManagersTab = ({ records, swings }) => {
+const ManagersTab = ({ records, swings, onOpen }) => {
   const rows = useMemo(() => managerTable(records, swings), [records, swings]);
   return (
     <div>
       {rows.map(m => (
-        <Row key={m.managerId}>
+        <Row key={m.managerId} {...activatable(() => onOpen(m.managerId), { label: `Open ${m.manager}` })}>
           <span style={{ flex: 1, minWidth: 0 }}>
             <span style={{ ...cell, color: colors.textPrimary, fontWeight: 700 }}>{m.manager}</span>
             <span style={{ ...muted, display: 'block' }}>
@@ -94,7 +85,8 @@ const ManagersTab = ({ records, swings }) => {
 };
 
 // ── Seasons ─────────────────────────────────────────────────────────────────
-const SeasonsTab = ({ records, swings }) => {
+const SeasonsTab = ({ records, swings, onOpenPlayer }) => {
+  const [sub, setSub] = useState('results');
   const years = useMemo(() => [...new Set(swings.map(w => w.season))].sort((a, b) => b - a), [swings]);
   const [season, setSeason] = useState(years[0] ?? null);
   const [loaded, setLoaded] = useState(null); // { season, events } | { season, error }
@@ -121,7 +113,15 @@ const SeasonsTab = ({ records, swings }) => {
         {years.map(y => <option key={y} value={y}>{y}</option>)}
       </select>
 
-      {standings.map(w => (
+      <div style={{ marginBottom: 10 }}>
+        <Pills items={SEASON_TABS} value={wantEvents ? sub : 'results'} onChange={setSub} small />
+      </div>
+      {/* Draft, rosters and moves exist from 2015; 2013-14 are swing totals only. */}
+      {wantEvents && sub === 'draft' && <DraftTab season={season} onOpenPlayer={onOpenPlayer} />}
+      {wantEvents && sub === 'rosters' && <RostersTab season={season} onOpenPlayer={onOpenPlayer} />}
+      {wantEvents && sub === 'moves' && <MovesTab season={season} onOpenPlayer={onOpenPlayer} />}
+
+      {(sub === 'results' || !wantEvents) && standings.map(w => (
         <Row key={w.managerId} gold={w.managerId === champ?.managerId}>
           <span style={{ ...cell, width: 18, color: colors.textGold, fontWeight: 700 }}>{w.place}</span>
           <span style={{ flex: 1, minWidth: 0 }}>
@@ -134,7 +134,7 @@ const SeasonsTab = ({ records, swings }) => {
         </Row>
       ))}
 
-      {wantEvents && (
+      {wantEvents && sub === 'results' && (
         <div style={{ marginTop: 14 }}>
           <div style={{ ...theme.sectionTitle, color: colors.textGold, marginBottom: 6 }}>Events</div>
           {!events && <div style={theme.emptyState}>Loading {season}…</div>}
@@ -166,6 +166,11 @@ const SeasonsTab = ({ records, swings }) => {
 export const StatsView = () => {
   const [tab, setTab] = useState('champions');
   const [data, setData] = useState(null); // { records, swings } | { error }
+  const [managerId, setManagerId] = useState(null);
+  const [playerId, setPlayerId] = useState(null);
+
+  // A golfer link anywhere (favourites, draft, rosters, moves) lands in the explorer.
+  const openPlayer = (id) => { setPlayerId(id); setTab('players'); window.scrollTo?.(0, 0); };
 
   useEffect(() => {
     let cancelled = false;
@@ -179,21 +184,7 @@ export const StatsView = () => {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 720, margin: '0 auto', width: '100%' }}>
       <span style={{ ...theme.sectionTitle, color: colors.textGold }}>League history</span>
 
-      <div style={{ display: 'flex', gap: 2, padding: 3, background: white(0.04), border: `1px solid ${white(0.1)}`, borderRadius: 10 }}>
-        {TABS.map(([id, label]) => {
-          const active = tab === id;
-          return (
-            <button key={id} type="button" onClick={() => setTab(id)} style={{
-              flex: 1, padding: '7px 0', borderRadius: 8,
-              background: active ? white(0.08) : 'transparent',
-              border: active ? `1px solid ${white(0.18)}` : '1px solid transparent',
-              fontFamily: fonts.sans, fontSize: fontSize.caption, fontWeight: 700,
-              letterSpacing: '0.6px', textTransform: 'uppercase',
-              color: active ? colors.textPrimary : colors.textMuted, cursor: 'pointer',
-            }}>{label}</button>
-          );
-        })}
-      </div>
+      <Pills items={TABS} value={tab} onChange={(id) => { setTab(id); setManagerId(null); }} />
 
       {!data && <div style={theme.emptyState}>Loading the record book…</div>}
       {data?.error && (
@@ -205,8 +196,13 @@ export const StatsView = () => {
       {data?.records && (
         <>
           {tab === 'champions' && <ChampionsTab records={data.records} />}
-          {tab === 'managers' && <ManagersTab records={data.records} swings={data.swings} />}
-          {tab === 'seasons' && <SeasonsTab records={data.records} swings={data.swings} />}
+          {tab === 'managers' && !managerId && <ManagersTab records={data.records} swings={data.swings} onOpen={setManagerId} />}
+          {tab === 'managers' && managerId && (
+            <ManagerDetail managerId={managerId} records={data.records} swings={data.swings}
+              onBack={() => setManagerId(null)} onOpenPlayer={openPlayer} />
+          )}
+          {tab === 'players' && <PlayerExplorer selectedId={playerId} onSelect={setPlayerId} />}
+          {tab === 'seasons' && <SeasonsTab records={data.records} swings={data.swings} onOpenPlayer={openPlayer} />}
           <div style={{ ...muted, textAlign: 'center' }}>
             Champions, finishes and swing totals are the league&apos;s published record book (2011–2026).
             Event results are from the season workbooks, rebuilt from ESPN where they were lost.
