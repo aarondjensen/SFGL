@@ -288,11 +288,6 @@ const PlayersTab = ({
               </span>
             )}
           </div>
-          <div style={{ fontFamily: fonts.sans, fontSize: fontSize.xs, color: colors.textMuted, marginTop: 2 }}>
-            {preview?.limited
-              ? `${pickLabel(onTheClock)} is a limited round — he joins as limited on ${preview.stars} star${preview.stars === 1 ? '' : 's'}`
-              : `${pickLabel(onTheClock)} — unlimited, no start cap`}
-          </div>
           <button
             type="button"
             onClick={onConfirm}
