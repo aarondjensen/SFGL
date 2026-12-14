@@ -2,27 +2,29 @@
 // ============================================================================
 // Rolling the league into the next season, as an ordered checklist.
 //
-// The steps are ordered because each one depends on the last, and two of them
-// are irreversible in ways that matter:
-//
 //   1  Archive          snapshot the closing season before anything is reset
-//   2  Years of service verify the star counts eligibility is judged on, against
-//                       the league's sheet — nothing in the app has ever
-//                       written them
-//   3  Draft order      final standings, reversed; the commissioner can settle
-//                       a tie by hand
-//   4  Keepers          open tagging, watch it come in
-//   5  Draft            run the board
-//   6  Apply            keepers + picks become the new rosters, and the
-//                       closing season's transactions are cleared
+//   2  Years of service verify the star counts BEFORE they advance
+//   3  Begin NEXT       every limited player gains a year of service at once,
+//                       the keeper-declaration and draft dates are set, and
+//                       tagging opens to managers
+//   4  Keepers          watch tagging come in; FINALIZE keepers, which locks
+//                       them and releases every non-kept player to the pool
+//   5  Draft order      final standings, reversed; settle a tie by hand
+//   6  Open the room    usually a day or two after finalizing, so managers
+//                       have time to build their boards from the released pool
+//   7  Finish           keepers + picks become the new rosters
 //
-// Step 6 is the one to be careful about, and the reason step 1 gates it. It
-// rewrites every roster in the league AND deletes every transaction — which it
-// has to, because buildEffectiveRoster replays processed transactions on top of
-// `team.roster`, so leaving last season's add/drops in place would replay them
-// over the new rosters and hand back players who were never drafted. The
-// archive is the only copy of the season after that, so the button refuses to
-// run without one.
+// Status lifecycle (api/_draft.js DRAFT_STATUS):
+//   setup -> keepers -> finalized -> drafting -> complete
+//
+// Two steps are irreversible in ways that matter. Step 3 advances years of
+// service, which is not idempotent, so a marker (`yearsAdvancedAt`) is written
+// and checked — a second click must never add a second year. Step 4's finalize
+// rewrites every roster AND deletes every transaction: buildEffectiveRoster
+// replays processed transactions on top of `team.roster`, so last season's
+// add/drops left in place would replay over the new rosters and hand back
+// players who were never kept. The archive is the only copy of the season after
+// that, so both buttons refuse to run without one.
 //
 // What this panel deliberately does NOT do:
 //
@@ -39,13 +41,14 @@ import React, { useMemo, useState, Suspense } from 'react';
 import { useDialog } from '../DialogContext';
 import { M, S, disabledBtn } from './adminStyles';
 import { colors, fonts, fontSize, green, steel, white } from '../../theme.js';
-import { SEASON, NEXT_SEASON } from '../../../api/_league.js';
+import { SEASON, NEXT_SEASON, etWallToIso, isoToEtWall, formatETDateTime } from '../../../api/_league.js';
 import { NameSet } from '../../../api/_playerNames.js';
 import {
   DRAFT_STATUS, KEEPER_SLOTS, DEFAULT_LIMITED_ROUNDS,
   seasonStandings, draftOrderTeamIds, defaultDraftRounds,
   resolveDraftOrder, currentPick, pickLabel,
   rolloverRoster, rolloverTeam, rolloverRegistryOverrides, releasedRegistryOverrides,
+  advanceLeagueYears, draftedRoster, completedTeam,
 } from '../../../api/_draft.js';
 import { DEFAULT_MULLIGANS } from '../../constants';
 import { draftApi, seasonArchiveApi } from '../../api/firebase';
@@ -88,6 +91,11 @@ export const SeasonRolloverPanel = ({
   const [archivedHere, setArchivedHere] = useState(undefined);
   const [tagging, setTagging] = useState(null); // team being tagged by the commish
   const [showDraft, setShowDraft] = useState(false);
+  // Commissioner-entered ET wall-clock strings ('YYYY-MM-DDTHH:mm'). null means
+  // "show what is stored". Stored as ISO instants via etWallToIso, so the
+  // reminder cron and every client agree on the moment regardless of timezone.
+  const [keeperWall, setKeeperWall] = useState(null);
+  const [draftWall, setDraftWall] = useState(null);
 
   // Draft config, seeded from the stored state and editable until the draft
   // starts. Changing either re-derives the whole board — nothing about the
@@ -140,11 +148,18 @@ export const SeasonRolloverPanel = ({
   const teamName = (id) => teams.find(t => (t.id || t.name) === id)?.name || id;
 
   const status = draft.state?.status || null;
-  // Tagging is finished when the draft has moved past it, or when every team
-  // has declared — which is how a restarted draft (back in `setup`) still
-  // reads as done.
-  const keepersDone = status === DRAFT_STATUS.DRAFTING || status === DRAFT_STATUS.COMPLETE
-    || (teams.length > 0 && teams.every(t => KEEPER_SLOTS.some(s => t?.keepers?.[s])));
+  const advanced = !!draft.state?.yearsAdvancedAt;
+  // `finalized` means keepers are locked and the pool is released — true from
+  // then on, including while drafting and after the draft. A restart returns
+  // to FINALIZED, never to a state that re-prompts keeper declaration.
+  const began = status === DRAFT_STATUS.KEEPERS || status === DRAFT_STATUS.FINALIZED
+    || status === DRAFT_STATUS.DRAFTING || status === DRAFT_STATUS.COMPLETE;
+  const finalized = status === DRAFT_STATUS.FINALIZED || status === DRAFT_STATUS.DRAFTING
+    || status === DRAFT_STATUS.COMPLETE;
+  const draftLocked = status === DRAFT_STATUS.DRAFTING || status === DRAFT_STATUS.COMPLETE;
+  const taggedCount = teams.filter(t => KEEPER_SLOTS.some(s => t?.keepers?.[s])).length;
+  const effKeeperWall = keeperWall ?? isoToEtWall(draft.state?.keeperDeadline) ?? '';
+  const effDraftWall = draftWall ?? isoToEtWall(draft.state?.draftDate) ?? '';
   const archived = archivedHere !== undefined ? archivedHere : !!draft.state?.archivedAt;
 
   const run = async (step, fn) => {
@@ -176,7 +191,137 @@ export const SeasonRolloverPanel = ({
     dialog.showToast(`✓ ${SEASON} archived and readable in Season Archive`, 'success');
   });
 
-  // ── 3 · Order ─────────────────────────────────────────────────────────────
+  // ── 3 · Begin the new season ──────────────────────────────────────────────
+  //
+  // Advancing years of service is NOT idempotent, so it is guarded twice: the
+  // button is disabled once `yearsAdvancedAt` exists, and `advancingAt` is
+  // written BEFORE any team changes. If the write is interrupted the marker is
+  // there but `yearsAdvancedAt` is not; the next click then skips the advance
+  // (it cannot know how many teams landed) and says so, leaving the commissioner
+  // to correct any stragglers in step 2's audit.
+  //
+  // The teams change is a function of the freshest teams, for the same reason
+  // as the keeper Tag below.
+  const datesPatch = () => {
+    const keeperIso = effKeeperWall ? etWallToIso(effKeeperWall) : null;
+    const draftIso = effDraftWall ? etWallToIso(effDraftWall) : null;
+    if (effKeeperWall && !keeperIso) throw new Error('The keeper declaration date is not a valid date and time.');
+    if (effDraftWall && !draftIso) throw new Error('The draft date is not a valid date and time.');
+    if (keeperIso && draftIso && keeperIso > draftIso) {
+      throw new Error('Keeper declaration closes after the draft starts — check the dates.');
+    }
+    return { keeperDeadline: keeperIso, draftDate: draftIso };
+  };
+
+  const handleSaveDates = () => run('dates', async () => {
+    await draftApi.set(NEXT_SEASON, datesPatch());
+    setKeeperWall(null);
+    setDraftWall(null);
+    dialog.showToast('✓ Dates saved — managers are reminded 24 hours before each', 'success');
+  });
+
+  const handleBegin = () => run('begin', async () => {
+    if (!archived) throw new Error(`Archive ${SEASON} first.`);
+    if (status && status !== DRAFT_STATUS.SETUP) throw new Error('The new season has already begun.');
+    const dates = datesPatch();
+    const interrupted = !!draft.state?.advancingAt && !advanced;
+    const preview = advanceLeagueYears({ teams, rosters });
+    const agedOut = preview.report.filter(r => r.agedOut).length;
+    const ok = await dialog.showConfirm(
+      `Begin the ${NEXT_SEASON} season?`,
+      interrupted
+        ? 'A previous attempt was interrupted part-way, so years of service will NOT be advanced again. ' +
+          'Check the counts in step 2 afterwards. Keeper tagging opens to managers.'
+        : `Every limited player gains a year of service now (${preview.report.length} players` +
+          `${agedOut ? `, ${agedOut} of whom age out and cannot be kept` : ''}). ` +
+          'This cannot be repeated. Keeper tagging opens to managers.',
+      { type: 'danger', confirmText: `Begin ${NEXT_SEASON}` },
+    );
+    if (!ok) return;
+
+    if (!advanced && !interrupted) {
+      await draftApi.set(NEXT_SEASON, { advancingAt: new Date().toISOString() });
+      await updateTeams(
+        prev => advanceLeagueYears({ teams: prev, rosters }).teams,
+        preview.overrides,
+      );
+      await draftApi.set(NEXT_SEASON, { yearsAdvancedAt: new Date().toISOString() });
+    }
+    await draftApi.set(NEXT_SEASON, {
+      ...dates,
+      status: DRAFT_STATUS.KEEPERS,
+      [`${DRAFT_STATUS.KEEPERS}At`]: new Date().toISOString(),
+    });
+    setKeeperWall(null);
+    setDraftWall(null);
+    dialog.showToast(`✓ ${NEXT_SEASON} has begun — keeper tagging is open`, 'success');
+  });
+
+  // ── 4 · Finalize keepers ──────────────────────────────────────────────────
+  //
+  // Built in full BEFORE anything is written. rolloverRoster throws on an
+  // illegal keeper, and a half-applied league — three teams on next season's
+  // rosters and two still on last season's — is not a state anything in the app
+  // knows how to read. Either every team is finalized or none is.
+  //
+  // Rosters become the keepers only; everyone else is released to the pool and
+  // wiped in the registry (it never downgrades `limited` by itself, so a
+  // released yellow would be handed his colour back by the first free-agent
+  // add). The draft is safe either way — the round decides a drafted player's
+  // colour. Transactions are deleted because they would otherwise replay onto
+  // the new rosters.
+  const handleFinalize = () => run('finalize', async () => {
+    if (!archived) throw new Error(`Archive ${SEASON} first — this deletes every transaction.`);
+    if (status !== DRAFT_STATUS.KEEPERS) throw new Error('Keepers can only be finalized while tagging is open.');
+
+    const nextTeams = [];
+    const builtRosters = [];
+    for (const team of teams) {
+      const id = team.id || team.name;
+      const roster = rolloverRoster({
+        team: { ...team, roster: rosters[id] || team.roster || [] },
+        keepers: team.keepers || {},
+        picks: [],
+        registry: attrIndex,
+        limitedRounds: savedLimitedRounds,
+      });
+      builtRosters.push(roster);
+      nextTeams.push(rolloverTeam({ team, roster, mulligans: DEFAULT_MULLIGANS, keepKeepers: true }));
+    }
+    const missing = teams.filter(t => !KEEPER_SLOTS.some(s => t?.keepers?.[s])).map(t => t.name);
+
+    const ok = await dialog.showConfirm(
+      'Finalize keepers and release the pool?',
+      `${missing.length ? `${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} not tagged anyone. ` : ''}` +
+      `Every roster becomes its keepers, everyone else goes into the draft pool, and all ` +
+      `${transactions.length} ${SEASON} transactions are deleted. Managers can browse the pool and ` +
+      `build their boards, but the draft room stays closed until you open it. Keepers lock.`,
+      { type: 'danger', confirmText: 'Finalize keepers' },
+    );
+    if (!ok) return;
+
+    const keptNow = new NameSet(builtRosters.flat().map(p => p?.name).filter(Boolean));
+    const released = Object.keys(attrIndex).filter(name => name && !keptNow.has(name));
+
+    // registryOverrides force-set the start counts to zero — the durable
+    // registry merges tallies with Math.max, so without it every limited player
+    // would arrive carrying last season's starts against a reset cap. Kept
+    // players go last so a name in both lists ends up with the roster's value.
+    await updateTeams(nextTeams, {
+      ...releasedRegistryOverrides(released),
+      ...rolloverRegistryOverrides(builtRosters),
+    });
+    // Explicit deletion: sync() is upsert-only and never infers a delete.
+    if (transactions.length) await setTransactions([], { deleted: transactions });
+
+    await draftApi.set(NEXT_SEASON, {
+      status: DRAFT_STATUS.FINALIZED,
+      finalizedAt: new Date().toISOString(),
+    });
+    dialog.showToast('✓ Keepers finalized — the pool is released', 'success');
+  });
+
+  // ── 5 · Order ─────────────────────────────────────────────────────────────
   const move = (index, delta) => {
     const next = [...effOrder];
     const target = index + delta;
@@ -190,7 +335,6 @@ export const SeasonRolloverPanel = ({
       orderTeamIds: effOrder,
       rounds: effRounds,
       limitedRounds: effLimitedRounds,
-      status: draft.state?.status || DRAFT_STATUS.SETUP,
     });
     setOrderDraft(null);
     setRounds(null);
@@ -198,74 +342,71 @@ export const SeasonRolloverPanel = ({
     dialog.showToast('✓ Draft order saved', 'success');
   });
 
-  // ── 4 / 5 · Status transitions ────────────────────────────────────────────
-  const setStatus = (next, label) => run('status', async () => {
-    await draftApi.set(NEXT_SEASON, { status: next, [`${next}At`]: new Date().toISOString() });
-    dialog.showToast(`✓ ${label}`, 'success');
+  // ── 6 · Open the room ─────────────────────────────────────────────────────
+  const handleOpenRoom = () => run('status', async () => {
+    if (status !== DRAFT_STATUS.FINALIZED) throw new Error('Finalize keepers before opening the draft room.');
+    await draftApi.set(NEXT_SEASON, {
+      status: DRAFT_STATUS.DRAFTING,
+      [`${DRAFT_STATUS.DRAFTING}At`]: new Date().toISOString(),
+    });
+    dialog.showToast('✓ The draft room is open', 'success');
   });
 
-  // ── 5b · Restart ──────────────────────────────────────────────────────────
+  // ── 6b · Restart ──────────────────────────────────────────────────────────
   //
   // The way out when a draft goes wrong in a way undoing single picks cannot
   // fix — a wrong order discovered at pick 20, a pool problem, a bug.
   //
-  // The status goes back to `setup` FIRST. firestore.rules lets a manager
-  // create a pick only while the status is `drafting`, so flipping it is what
-  // stops anyone landing a pick mid-wipe; clearing the picks first would leave
-  // the draft open while its board is being deleted underneath it. It also
-  // unlocks step 3, so the order, round counts and limited rounds can be
-  // corrected before the draft is started again.
+  // The status leaves `drafting` FIRST. firestore.rules lets a manager create a
+  // pick only while the status is `drafting`, so flipping it is what stops
+  // anyone landing a pick mid-wipe; clearing the picks first would leave the
+  // draft open while its board is being deleted underneath it. It also unlocks
+  // the order step so the order and round counts can be corrected.
   //
-  // NOT `keepers`. Keeper tagging is independent of the draft: a restart that
-  // reopened it would put the banner back in front of every manager and ask
-  // them to declare keepers they have already declared. `setup` is the state
-  // in which nothing prompts a manager (OffseasonBar renders only for
-  // `keepers` and `drafting`). The commissioner can still edit any team's
-  // keepers from step 4, and reopen tagging to managers deliberately.
+  // It goes back to `finalized`, NOT `keepers` and not `setup`. Keepers are
+  // independent of the draft: reopening tagging would put the banner back in
+  // front of every manager and ask them to declare keepers they have already
+  // declared, and the released pool must stay released. `finalized` is the
+  // state managers already know — the pool is open for browsing, the room is
+  // closed.
   //
-  // Order, rounds, trades and keeper tags are all KEPT — they are inputs to
-  // the draft, not results of it. Only the picks are results.
-  //
-  // If the wipe fails part-way the status is already back and the leftover
-  // picks keep this button visible, so retrying is the same click.
+  // Order, rounds, trades and keeper tags are all KEPT — they are inputs to the
+  // draft, not results of it. Only the picks are results. If the wipe fails
+  // part-way the status is already back and the leftover picks keep this
+  // button visible, so retrying is the same click.
   const handleRestart = () => run('restart', async () => {
     if (status === DRAFT_STATUS.COMPLETE) {
       throw new Error('The rollover has already been applied — rosters are rewritten. Restore from the archive instead.');
     }
     const ok = await dialog.showConfirm(
       'Restart the draft?',
-      `All ${picksMade} pick${picksMade === 1 ? '' : 's'} made so far are deleted and the draft is stopped. ` +
-      'Keeper tags are untouched and managers are not asked to declare them again. ' +
+      `All ${picksMade} pick${picksMade === 1 ? '' : 's'} made so far are deleted and the room is closed. ` +
+      'Keepers stay locked and the pool stays released. ' +
       'The draft order, round counts and pick trades are kept, and you can edit the order again ' +
-      'before starting.',
+      'before reopening the room.',
       { type: 'danger', confirmText: 'Restart draft' },
     );
     if (!ok) return;
     await draftApi.set(NEXT_SEASON, {
-      status: DRAFT_STATUS.SETUP,
+      status: DRAFT_STATUS.FINALIZED,
       restartedAt: new Date().toISOString(),
     });
     const cleared = await draftApi.clearPicks(NEXT_SEASON);
     dialog.showToast(`✓ Draft restarted — ${cleared} pick${cleared === 1 ? '' : 's'} cleared`, 'success');
   });
 
-  // ── 6 · Apply ─────────────────────────────────────────────────────────────
+  // ── 7 · Finish ────────────────────────────────────────────────────────────
   //
-  // Built in full BEFORE anything is written. rolloverRoster throws on an
-  // illegal keeper (a name that is not on the roster, one player tagged in
-  // both slots), and a half-applied league — three teams on next season's
-  // rosters and two still on last season's — is not a state anything in the
-  // app knows how to read. Either every team rolls over or none does.
+  // Rosters are already the keepers (step 4); this adds the picks. Built in
+  // full before anything is written, for the same all-or-nothing reason.
   const handleApply = () => run('apply', async () => {
-    if (!archived) throw new Error('Archive the season first — this deletes every transaction.');
-
+    if (status !== DRAFT_STATUS.DRAFTING) throw new Error('The draft room must be open to finish the draft.');
     const nextTeams = [];
     const builtRosters = [];
     for (const team of teams) {
       const id = team.id || team.name;
-      const roster = rolloverRoster({
+      const roster = draftedRoster({
         team: { ...team, roster: rosters[id] || team.roster || [] },
-        keepers: team.keepers || {},
         picks: board.filter(p => p.teamId === id).map(p => ({
           ...p,
           player: draft.picks.find(x => Number(x.overall) === Number(p.overall))?.player,
@@ -274,46 +415,16 @@ export const SeasonRolloverPanel = ({
         limitedRounds: savedLimitedRounds,
       });
       builtRosters.push(roster);
-      nextTeams.push(rolloverTeam({ team, roster, mulligans: DEFAULT_MULLIGANS }));
+      nextTeams.push(completedTeam({ team, roster }));
     }
-
     const ok = await dialog.showConfirm(
-      `Roll the league into ${NEXT_SEASON}?`,
-      `Every roster is replaced with its keepers and draft picks, and all ${transactions.length} ` +
-      `${SEASON} transactions are deleted (they would otherwise replay onto the new rosters). ` +
-      `The ${SEASON} archive is the only copy after this.`,
-      { type: 'danger', confirmText: 'Roll over' },
+      `Finish the ${NEXT_SEASON} draft?`,
+      `Every roster becomes its keepers plus its ${picksMade} draft pick${picksMade === 1 ? '' : 's'}. ` +
+      'Keeper tags are cleared. Undrafted players stay in the pool.',
+      { type: 'danger', confirmText: 'Finish draft' },
     );
     if (!ok) return;
-
-    // Everyone the rollover did NOT keep or draft goes back into the pool with
-    // nothing. Leaving them off the new rosters is not enough: the durable
-    // registry outlives rosters by design, and it never downgrades `limited`,
-    // so a released yellow would be handed his colour and stars straight back
-    // by the first free-agent add of the new season. The draft is safe either
-    // way — the round decides a drafted player's colour — which is what makes
-    // this easy to miss until a waiver claim turns up start-capped.
-    const keptNow = new NameSet(builtRosters.flat().map(p => p?.name).filter(Boolean));
-    const released = Object.keys(attrIndex).filter(name => name && !keptNow.has(name));
-
-    // Rosters first. registryOverrides force-sets the start counts back to
-    // zero — the durable registry merges tallies with Math.max, so without it
-    // every limited player would arrive in the new season already carrying
-    // last season's starts against a cap that is supposed to have reset.
-    await updateTeams(nextTeams, {
-      ...releasedRegistryOverrides(released),
-      // Kept and drafted players last: a name in both lists must end up with
-      // the roster's value, not the cleared one.
-      ...rolloverRegistryOverrides(builtRosters),
-    });
-
-    // Then the transactions, and only explicitly: sync() is upsert-only and
-    // never infers a deletion from a row's absence, so the rows have to be
-    // named or they simply stay.
-    if (transactions.length) {
-      await setTransactions([], { deleted: transactions });
-    }
-
+    await updateTeams(nextTeams, rolloverRegistryOverrides(builtRosters));
     await draftApi.set(NEXT_SEASON, {
       status: DRAFT_STATUS.COMPLETE,
       completedAt: new Date().toISOString(),
@@ -333,11 +444,13 @@ export const SeasonRolloverPanel = ({
             ? `${NEXT_SEASON} rosters are live. Finish the checklist at the bottom.`
             : status === DRAFT_STATUS.DRAFTING
               ? `Draft running — ${picksMade} of ${board.length} picks in.`
-              : status === DRAFT_STATUS.KEEPERS
-                ? 'Keeper tagging is open to managers.'
-                : draft.state?.restartedAt
-                  ? 'Draft restarted — not running. Keepers are untouched.'
-                  : 'Nothing has been started yet.'}
+              : status === DRAFT_STATUS.FINALIZED
+                ? `Keepers are final and the pool is released. The draft room is closed${draft.state?.draftDate ? ` until ${formatETDateTime(draft.state.draftDate)}` : ''}.`
+                : status === DRAFT_STATUS.KEEPERS
+                  ? `Keeper tagging is open — ${taggedCount} of ${teams.length} teams have tagged.`
+                  : advanced
+                    ? 'Years of service have advanced.'
+                    : 'Nothing has been started yet.'}
         </div>
         <div style={M.statusRow}>
           <span style={M.statusDot(archived ? colors.earningsGreen : colors.textMuted)} />
@@ -353,9 +466,9 @@ export const SeasonRolloverPanel = ({
         <div style={M.descText}>
           Writes the final standings, the rosters teams finished on, the schedule with
           its results and every transaction. Managers can read it afterwards under
-          More → Season Archive, which is the only way back to {SEASON} once step 6 has
+          More → Season Archive, which is the only way back to {SEASON} once step 4 has
           deleted the transactions and the schedule import has replaced the events.
-          Step 6 will not run without it.
+          Beginning the new season and finalizing keepers will not run without it.
         </div>
         <button
           onClick={handleArchive}
@@ -369,22 +482,165 @@ export const SeasonRolloverPanel = ({
 
       {/* ── 2 · Years of service ── */}
       <div style={M.group}>
-        <StepHeader
-          n={2}
-          title="Years of service"
-          done={status === DRAFT_STATUS.DRAFTING || status === DRAFT_STATUS.COMPLETE}
-        />
+        <StepHeader n={2} title="Years of service" done={advanced} />
+        <div style={M.descText}>
+          Check the counts BEFORE step 3 adds a year to every limited player. After it,
+          the same screen is the place to correct an individual count.
+        </div>
         <KeeperYearsStep teams={teams} rosters={rosters} updateTeams={updateTeams} />
       </div>
 
-      {/* ── 3 · Draft order ── */}
+      {/* ── 3 · Begin the new season ── */}
       <div style={M.group}>
-        <StepHeader n={3} title="Draft order" done={!!draft.state?.orderTeamIds?.length} />
+        <StepHeader n={3} title={`Begin ${NEXT_SEASON}`} done={began} />
+        <div style={M.descText}>
+          Every limited player gains a year of service immediately, and keeper
+          tagging opens to managers. A limited player who goes past three years has
+          aged out — managers see him locked and cannot select him. Blue and
+          unlimited players are not advanced. Set the two dates and managers get a
+          notification 24 hours before each (Eastern time). The dates are
+          informational: tagging stays open until you finalize.
+        </div>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+          <div style={{ flex: 1 }}>
+            <label style={S.lbl} htmlFor="sfgl-keeper-date">Keeper declaration closes (ET)</label>
+            <input
+              id="sfgl-keeper-date" type="datetime-local"
+              value={effKeeperWall}
+              onChange={e => setKeeperWall(e.target.value)}
+              disabled={finalized}
+              style={{ ...M.input, width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+          <div style={{ flex: 1 }}>
+            <label style={S.lbl} htmlFor="sfgl-draft-date">Draft starts (ET)</label>
+            <input
+              id="sfgl-draft-date" type="datetime-local"
+              value={effDraftWall}
+              onChange={e => setDraftWall(e.target.value)}
+              disabled={draftLocked}
+              style={{ ...M.input, width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+        </div>
+        {!archived && !began && (
+          <div style={{
+            padding: '8px 11px', borderRadius: 4, marginBottom: 8,
+            background: colors.warningBg, border: `1px solid ${colors.warningBorder}`,
+            fontFamily: fonts.sans, fontSize: fontSize.sm, color: colors.warning,
+          }}>
+            Archive {SEASON} first (step 1).
+          </div>
+        )}
+        {draft.state?.advancingAt && !advanced && (
+          <div style={{
+            padding: '8px 11px', borderRadius: 4, marginBottom: 8,
+            background: colors.warningBg, border: `1px solid ${colors.warningBorder}`,
+            fontFamily: fonts.sans, fontSize: fontSize.sm, color: colors.warning,
+          }}>
+            A previous attempt was interrupted part-way. Check the counts in step 2 — the
+            years will not be advanced a second time.
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: 8 }}>
+          {!began && (
+            <button
+              onClick={handleBegin}
+              disabled={busy === 'begin' || !archived}
+              className="modal-feel-lift"
+              style={{ ...M.btnDanger, flex: 1, ...disabledBtn(busy === 'begin' || !archived) }}
+            >
+              {busy === 'begin' ? '⏳ Beginning…' : `Begin ${NEXT_SEASON} & open tagging`}
+            </button>
+          )}
+          {began && (
+            <button
+              onClick={handleSaveDates}
+              disabled={busy === 'dates'}
+              className="modal-feel-lift modal-feel-primary"
+              style={{ ...M.btnPrimary, flex: 1, ...disabledBtn(busy === 'dates') }}
+            >
+              {busy === 'dates' ? '⏳ Saving…' : 'Save dates'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ── 4 · Keepers ── */}
+      <div style={M.group}>
+        <StepHeader n={4} title="Keepers" done={finalized} />
+        <div style={M.descText}>
+          One limited keeper and one unlimited keeper per manager. Finalizing locks
+          the tags and releases every non-kept player into the draft pool; do it a
+          day or two before the draft room opens so managers can build their boards.
+          Tag lets you set or clear a team&apos;s keepers until then.
+        </div>
+
+        {teams.map(t => {
+          const id = t.id || t.name;
+          const k = t.keepers || {};
+          return (
+            <div
+              key={id}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 8,
+                padding: '7px 9px', marginBottom: 3, borderRadius: 4,
+                background: white(0.025), border: `1px solid ${colors.borderSubtle}`,
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontFamily: fonts.sans, fontSize: fontSize.md, color: colors.textPrimary }}>
+                  {t.name}
+                </div>
+                <div style={{ fontFamily: fonts.sans, fontSize: fontSize.xs, marginTop: 1 }}>
+                  <span style={{ color: k.limited ? colors.textGold : colors.textMuted }}>
+                    {k.limited || 'no limited keeper'}
+                  </span>
+                  <span style={{ color: colors.textMuted }}> · </span>
+                  <span style={{ color: k.unlimited ? steel(0.9) : colors.textMuted }}>
+                    {k.unlimited || 'no unlimited keeper'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTagging(id)}
+                disabled={status !== DRAFT_STATUS.KEEPERS}
+                style={{ ...M.btnSecondary, padding: '4px 10px', flexShrink: 0, ...disabledBtn(status !== DRAFT_STATUS.KEEPERS) }}
+              >
+                Tag
+              </button>
+            </div>
+          );
+        })}
+
+        <button
+          onClick={handleFinalize}
+          disabled={busy === 'finalize' || !archived || status !== DRAFT_STATUS.KEEPERS}
+          className="modal-feel-lift"
+          style={{
+            ...M.btnDanger, marginTop: 8,
+            ...disabledBtn(busy === 'finalize' || !archived || status !== DRAFT_STATUS.KEEPERS),
+          }}
+        >
+          {busy === 'finalize' ? '⏳ Finalizing…'
+            : finalized ? 'Keepers are final'
+            : `Finalize keepers (${taggedCount} of ${teams.length} tagged)`}
+        </button>
+        <div style={{ fontFamily: fonts.sans, fontSize: fontSize.caption, color: colors.textGoldDim, marginTop: 4 }}>
+          {finalized
+            ? 'Locked. Use the normal roster tools for any later change.'
+            : 'Rewrites every roster to its keepers and deletes the closing season’s transactions.'}
+        </div>
+      </div>
+
+      {/* ── 5 · Draft order ── */}
+      <div style={M.group}>
+        <StepHeader n={5} title="Draft order" done={!!draft.state?.orderTeamIds?.length} />
         <div style={M.descText}>
           Reverse final standings — last place picks first — and it snakes every round.
           Ties break on team id, so settle a real one with the arrows.
         </div>
-
         <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
           <div style={{ flex: 1 }}>
             <label style={S.lbl} htmlFor="sfgl-rounds">Rounds</label>
@@ -451,101 +707,45 @@ export const SeasonRolloverPanel = ({
 
         <button
           onClick={handleSaveOrder}
-          disabled={busy === 'order' || status === DRAFT_STATUS.DRAFTING || status === DRAFT_STATUS.COMPLETE}
+          disabled={busy === 'order' || draftLocked}
           className="modal-feel-lift modal-feel-primary"
           style={{
             ...M.btnPrimary, marginTop: 8,
-            ...disabledBtn(busy === 'order' || status === DRAFT_STATUS.DRAFTING || status === DRAFT_STATUS.COMPLETE),
+            ...disabledBtn(busy === 'order' || draftLocked),
           }}
         >
           {busy === 'order' ? '⏳ Saving…' : 'Save order & rounds'}
         </button>
-        {(status === DRAFT_STATUS.DRAFTING || status === DRAFT_STATUS.COMPLETE) && (
+        {draftLocked && (
           <div style={{ fontFamily: fonts.sans, fontSize: fontSize.caption, color: colors.warning, marginTop: 4 }}>
             Locked — the draft has started. Reversing it would move picks that are already made.
           </div>
         )}
       </div>
 
-      {/* ── 4 · Keepers ── */}
+      {/* ── 6 · Open the room ── */}
       <div style={M.group}>
-        <StepHeader n={4} title="Keeper tagging" done={keepersDone} />
-        <div style={M.descText}>
-          One limited keeper and one unlimited keeper per manager. A limited player on
-          three stars cannot be kept; an unlimited player promoted into the limited slot
-          picks up a retroactive star for his unlimited season. Tag lets you set or clear
-          any team&apos;s keepers at any point, including mid-draft; keepers are not touched
-          by restarting the draft.
-        </div>
-
-        {teams.map(t => {
-          const id = t.id || t.name;
-          const k = t.keepers || {};
-          return (
-            <div
-              key={id}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 8,
-                padding: '7px 9px', marginBottom: 3, borderRadius: 4,
-                background: white(0.025), border: `1px solid ${colors.borderSubtle}`,
-              }}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontFamily: fonts.sans, fontSize: fontSize.md, color: colors.textPrimary }}>
-                  {t.name}
-                </div>
-                <div style={{ fontFamily: fonts.sans, fontSize: fontSize.xs, marginTop: 1 }}>
-                  <span style={{ color: k.limited ? colors.textGold : colors.textMuted }}>
-                    {k.limited || 'no limited keeper'}
-                  </span>
-                  <span style={{ color: colors.textMuted }}> · </span>
-                  <span style={{ color: k.unlimited ? steel(0.9) : colors.textMuted }}>
-                    {k.unlimited || 'no unlimited keeper'}
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTagging(id)}
-                style={{ ...M.btnSecondary, padding: '4px 10px', flexShrink: 0 }}
-              >
-                Tag
-              </button>
-            </div>
-          );
-        })}
-
-        <button
-          onClick={() => setStatus(DRAFT_STATUS.KEEPERS, 'Keeper tagging is open')}
-          disabled={busy === 'status' || status === DRAFT_STATUS.KEEPERS}
-          className="modal-feel-lift modal-feel-primary"
-          style={{ ...M.btnPrimary, marginTop: 8, ...disabledBtn(busy === 'status' || status === DRAFT_STATUS.KEEPERS) }}
-        >
-          {status === DRAFT_STATUS.KEEPERS ? 'Tagging is open' : 'Open keeper tagging'}
-        </button>
-      </div>
-
-      {/* ── 5 · Draft ── */}
-      <div style={M.group}>
-        <StepHeader n={5} title="Run the draft" done={status === DRAFT_STATUS.COMPLETE || (board.length > 0 && picksMade >= board.length)} />
+        <StepHeader n={6} title="Open the draft room" done={draftLocked || (board.length > 0 && picksMade >= board.length)} />
         <div style={M.descText}>
           {board.length === 0
             ? 'Save an order first — there is no board to run.'
-            : onTheClock
+            : onTheClock && draftLocked
               ? `${pickLabel(onTheClock)} · ${teamName(onTheClock.teamId)} on the clock. ${picksMade} of ${board.length} picks in.`
-              : `All ${board.length} picks are in.`}
+              : status === DRAFT_STATUS.FINALIZED
+                ? 'Managers can browse the pool and build their boards now; the room itself is closed until you open it.'
+                : `${picksMade} of ${board.length} picks in.`}
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button
-            onClick={() => setStatus(DRAFT_STATUS.DRAFTING, 'The draft is open')}
-            disabled={busy === 'status' || board.length === 0 || status === DRAFT_STATUS.DRAFTING}
+            onClick={handleOpenRoom}
+            disabled={busy === 'status' || board.length === 0 || status !== DRAFT_STATUS.FINALIZED}
             className="modal-feel-lift modal-feel-primary"
             style={{
               ...M.btnPrimary, flex: 1,
-              ...disabledBtn(busy === 'status' || board.length === 0 || status === DRAFT_STATUS.DRAFTING),
+              ...disabledBtn(busy === 'status' || board.length === 0 || status !== DRAFT_STATUS.FINALIZED),
             }}
           >
-            {status === DRAFT_STATUS.DRAFTING ? 'Draft is open' : 'Start the draft'}
+            {status === DRAFT_STATUS.DRAFTING ? 'Draft is open' : 'Open the draft room'}
           </button>
           <button
             onClick={() => setShowDraft(true)}
@@ -566,45 +766,30 @@ export const SeasonRolloverPanel = ({
               {busy === 'restart' ? '⏳ Restarting…' : 'Restart the draft'}
             </button>
             <div style={{ fontFamily: fonts.sans, fontSize: fontSize.caption, color: colors.textGoldDim, marginTop: 4 }}>
-              Deletes the picks made so far and stops the draft. Keepers, order and trades
-              are kept, and managers are not asked to tag again. Use Open the board to
+              Deletes the picks made so far and closes the room. Keepers stay locked, the pool
+              stays released, and managers are not asked to tag again. Use Open the board to
               undo a single pick instead.
             </div>
           </>
         )}
       </div>
 
-      {/* ── 6 · Apply ── */}
+      {/* ── 7 · Finish ── */}
       <div style={M.group}>
-        <StepHeader n={6} title="Apply the rollover" done={status === DRAFT_STATUS.COMPLETE} />
+        <StepHeader n={7} title="Finish the draft" done={status === DRAFT_STATUS.COMPLETE} />
         <div style={M.descText}>
-          Replaces every roster with its keepers and picks, clears lineups, money and
-          mulligans, resets the limited-start counts, and deletes the {SEASON} transactions
-          so they cannot replay onto the new rosters. Everyone not kept or drafted is
-          stripped of colour, stars and years of service — they go back into the pool
-          with nothing.
+          Adds every pick to its team&apos;s roster, clears the keeper tags and ends the
+          draft. Keepers are already on the rosters from step 4.
         </div>
-        {!archived && (
-          <div style={{
-            padding: '8px 11px', borderRadius: 4, marginBottom: 8,
-            background: colors.warningBg, border: `1px solid ${colors.warningBorder}`,
-            fontFamily: fonts.sans, fontSize: fontSize.sm, color: colors.warning,
-          }}>
-            Archive {SEASON} first (step 1). The archive is the only copy after this runs.
-          </div>
-        )}
         <button
           onClick={handleApply}
-          disabled={busy === 'apply' || !archived || status === DRAFT_STATUS.COMPLETE}
+          disabled={busy === 'apply' || status !== DRAFT_STATUS.DRAFTING}
           className="modal-feel-lift"
-          style={{
-            ...M.btnDanger,
-            ...disabledBtn(busy === 'apply' || !archived || status === DRAFT_STATUS.COMPLETE),
-          }}
+          style={{ ...M.btnDanger, ...disabledBtn(busy === 'apply' || status !== DRAFT_STATUS.DRAFTING) }}
         >
-          {busy === 'apply' ? '⏳ Rolling over…'
+          {busy === 'apply' ? '⏳ Finishing…'
             : status === DRAFT_STATUS.COMPLETE ? `${NEXT_SEASON} rosters are live`
-            : `Roll the league into ${NEXT_SEASON}`}
+            : 'Finish the draft'}
         </button>
       </div>
 

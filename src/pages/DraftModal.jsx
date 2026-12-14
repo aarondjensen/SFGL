@@ -45,7 +45,8 @@ import { activatable } from '../utils/a11y';
 import { TeamName } from '../components/TeamName';
 import { playersApi } from '../api/firebase';
 import { NameSet } from '../../api/_playerNames.js';
-import { pickLabel, picksForTeam, pickByOverall, draftedPlayerAttrs, registryLookup } from '../../api/_draft.js';
+import { pickLabel, picksForTeam, pickByOverall, draftedPlayerAttrs, registryLookup, DRAFT_STATUS } from '../../api/_draft.js';
+import { formatETDateTime, formatCountdown } from '../../api/_league.js';
 
 const TABS = [
   ['board',   'Board'],
@@ -200,7 +201,7 @@ const BoardTab = ({ order, picks, teams, onTheClock, isCommissioner, onUndo }) =
 const PlayersTab = ({
   pool, searchTerm, setSearchTerm, searching,
   selected, setSelected, canPick, onTheClock, onConfirm, submitting, registry,
-  limitedRounds,
+  limitedRounds, roomOpen = true,
 }) => {
   // Prior attributes resolved by player IDENTITY. The pool comes from OWGR and
   // the registry is keyed by the roster spelling, so a bare registry[name]
@@ -261,7 +262,7 @@ const PlayersTab = ({
               cursor: (!canPick || submitting) ? 'default' : 'pointer',
             }}
           >
-            {submitting ? 'Drafting…' : canPick ? `Draft ${selected}` : 'Not your pick'}
+            {submitting ? 'Drafting…' : canPick ? `Draft ${selected}` : roomOpen ? 'Not your pick' : 'The draft room is not open yet'}
           </button>
         </div>
       )}
@@ -479,7 +480,12 @@ export const DraftModal = ({
   if (!isOpen) return null;
 
   const teamName = (id) => teams.find(t => (t.id || t.name) === id)?.name || id;
-  const canPick = !!onTheClock && (isCommissioner || onTheClock.teamId === myTeamId);
+  // Between finalizing the keepers and opening the room, everyone — the
+  // commissioner included — can read the pool but nobody can pick. firestore.rules
+  // refuses a manager's pick outside `drafting` anyway; this is the half that
+  // says so on screen instead of failing on save.
+  const roomOpen = state?.status === DRAFT_STATUS.DRAFTING;
+  const canPick = roomOpen && !!onTheClock && (isCommissioner || onTheClock.teamId === myTeamId);
   const myNext = myTeamId
     ? picksForTeam(order, myTeamId).find(p => !pickByOverall(picks).has(Number(p.overall)))
     : null;
@@ -523,7 +529,23 @@ export const DraftModal = ({
             <button type="button" onClick={onClose} style={theme.btnIconSmall} aria-label="Close the draft">✕</button>
           </div>
 
-          {onTheClock ? (
+          {!roomOpen ? (
+            <div style={{
+              marginTop: 8, marginBottom: 10, padding: '9px 12px', borderRadius: 4,
+              background: gold(0.08), border: `1px solid ${colors.border}`,
+            }}>
+              <div style={{ fontFamily: fonts.sans, fontSize: fontSize.xs, color: colors.textGold, letterSpacing: '1px', textTransform: 'uppercase', fontWeight: 700 }}>
+                Draft pool · preview
+              </div>
+              <div style={{ fontFamily: fonts.sans, fontSize: fontSize.sm, color: colors.textSecondary, marginTop: 2 }}>
+                Keepers are final and everyone else is back in the pool. The room opens{' '}
+                {state?.draftDate
+                  ? <>{formatETDateTime(state.draftDate)}{formatCountdown(state.draftDate) ? ` · ${formatCountdown(state.draftDate)} to go` : ''}</>
+                  : 'when the commissioner opens it'}.
+                Browse the pool and plan your picks — nothing can be drafted yet.
+              </div>
+            </div>
+          ) : onTheClock ? (
             <div style={{
               marginTop: 8, marginBottom: 10, padding: '9px 12px', borderRadius: 4,
               background: green(0.08), border: `1px solid ${green(0.35)}`,
@@ -585,6 +607,7 @@ export const DraftModal = ({
               submitting={busy}
               registry={registry}
               limitedRounds={state?.limitedRounds ?? 2}
+              roomOpen={roomOpen}
             />
           )}
           {tab === 'trades' && (

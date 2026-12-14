@@ -18,12 +18,14 @@ const code = (p) => read(p).split('\n').filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l
 
 const panel = code('src/pages/admin/SeasonRolloverPanel.jsx');
 const restart = panel.slice(panel.indexOf('const handleRestart'), panel.indexOf('const handleApply'));
+const begin = panel.slice(panel.indexOf('const handleBegin'), panel.indexOf('const handleFinalize'));
+const finalize = panel.slice(panel.indexOf('const handleFinalize'), panel.indexOf('const move'));
 
 // firestore.rules only lets a manager create a pick while status == 'drafting'.
 // Wiping first would leave the draft open while its board is deleted under it.
 test('restart leaves the drafting status BEFORE it deletes any pick', () => {
   assert.ok(restart.length > 50, 'handleRestart not found');
-  const status = restart.indexOf('DRAFT_STATUS.SETUP');
+  const status = restart.indexOf('DRAFT_STATUS.FINALIZED');
   const clear = restart.indexOf('clearPicks');
   assert.ok(status > -1 && clear > -1, 'restart must set the status and clear the picks');
   assert.ok(status < clear, 'status must change before the picks are cleared');
@@ -31,16 +33,16 @@ test('restart leaves the drafting status BEFORE it deletes any pick', () => {
 
 // Keepers are independent of the draft: reopening tagging would re-prompt every
 // manager for keepers they have already declared.
-test('restart does NOT reopen keeper tagging, and OffseasonBar only prompts in keepers/drafting', () => {
-  assert.ok(!/DRAFT_STATUS\.KEEPERS/.test(restart), 'restart must not set the keepers status');
+test('restart returns to FINALIZED, never reopens keeper tagging or the setup state', () => {
+  assert.ok(!/DRAFT_STATUS\.(KEEPERS|SETUP)/.test(restart), 'restart must land in finalized, not keepers/setup');
+  assert.ok(/status:\s*DRAFT_STATUS\.FINALIZED/.test(restart));
   const hook = code('src/hooks/useDraft.js');
   assert.ok(/keepersOpen:\s*status === DRAFT_STATUS\.KEEPERS/.test(hook));
   assert.ok(!/SETUP/.test(code('src/components/OffseasonBar.jsx')), 'the bar must stay silent in setup');
 });
 
-test('the commissioner can still edit keepers in any status, and cannot keep a drafted player', () => {
+test('the commissioner can edit keepers until they are finalized, and cannot keep a drafted player', () => {
   assert.ok(/LazyKeeperTagModal/.test(panel) && /setTagging\(id\)/.test(panel));
-  assert.ok(!/status[^;\n]*setTagging/.test(panel), 'Tag must not be gated on the draft status');
   assert.ok(/has already been drafted/.test(panel), 'a keeper who is already drafted must be refused');
 });
 
@@ -52,6 +54,22 @@ test('restart keeps the draft inputs: order, rounds, trades, keepers', () => {
 test('restart refuses once the rollover has been applied', () => {
   assert.ok(/DRAFT_STATUS\.COMPLETE/.test(restart), 'no COMPLETE guard in handleRestart');
   assert.ok(/status !== DRAFT_STATUS\.COMPLETE &&/.test(panel), 'button is offered after the rollover');
+});
+
+// Advancing years of service is not idempotent: a second run would add a second year.
+test('begin writes the advancing marker before any team changes, and never advances twice', () => {
+  assert.ok(begin.length > 50, 'handleBegin not found');
+  assert.ok(begin.indexOf('advancingAt:') > -1 && begin.indexOf('advancingAt:') < begin.indexOf('advanceLeagueYears({ teams: prev'));
+  assert.ok(/!advanced && !interrupted/.test(begin), 'advance must be skipped when already advanced or interrupted');
+  assert.ok(/prev => advanceLeagueYears/.test(begin), 'teams change must be a function of the freshest teams');
+});
+
+test('finalize keeps keepers, releases the pool, and runs before the room opens', () => {
+  assert.ok(/keepKeepers: true/.test(finalize) && /releasedRegistryOverrides/.test(finalize));
+  assert.ok(/status !== DRAFT_STATUS\.KEEPERS/.test(finalize), 'finalize only from keepers');
+  assert.ok(/status: DRAFT_STATUS\.FINALIZED/.test(finalize));
+  assert.ok(/status !== DRAFT_STATUS\.FINALIZED/.test(panel.slice(panel.indexOf('const handleOpenRoom'), panel.indexOf('const handleRestart'))),
+    'the room opens only from finalized');
 });
 
 test('the draft state rules still gate manager picks on status == drafting', () => {

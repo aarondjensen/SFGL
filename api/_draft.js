@@ -105,12 +105,31 @@ export const KEEPER_SLOTS = ['limited', 'unlimited'];
 /** Rounds at the top of the draft that produce LIMITED players. */
 export const DEFAULT_LIMITED_ROUNDS = 2;
 
-/** Draft lifecycle. `setup` → `keepers` → `drafting` → `complete`. */
+/**
+ * Draft lifecycle: `setup` → `keepers` → `finalized` → `drafting` → `complete`.
+ *
+ *   setup      nothing started; also where a restarted draft used to land
+ *   keepers    the new season has begun: limited players have had their year of
+ *              service added, and managers are tagging keepers
+ *   finalized  keepers are locked and everyone else has been RELEASED — rosters
+ *              hold keepers only and the whole pool is visible — but the draft
+ *              room is still closed. This is the window managers use to build
+ *              their boards, usually a day or two before the draft
+ *   drafting   the room is open
+ *   complete   the picks are on the rosters
+ *
+ * `finalized` is its own state rather than "drafting, not yet open" because
+ * firestore.rules lets a manager create a pick only while the status is
+ * `drafting`, so the room cannot be open by accident while the pool is merely
+ * being browsed. A restarted draft returns here, not to `keepers`: keepers are
+ * independent of the draft and nobody should be asked to tag them twice.
+ */
 export const DRAFT_STATUS = {
-  SETUP:    'setup',
-  KEEPERS:  'keepers',
-  DRAFTING: 'drafting',
-  COMPLETE: 'complete',
+  SETUP:     'setup',
+  KEEPERS:   'keepers',
+  FINALIZED: 'finalized',
+  DRAFTING:  'drafting',
+  COMPLETE:  'complete',
 };
 
 // ── Player tier helpers ──────────────────────────────────────────────────────
@@ -209,12 +228,20 @@ export const keeperStatus = (player, { maxYears = KEEPER_MAX_YEARS } = {}) => {
   const years = yearsOfServiceOf(player);
   const promotion = !limited;
 
-  // ANYONE may be the yellow keeper — whatever colour he is now — unless he
-  // already has the maximum years of service. One test for all three tiers,
-  // which is what collapsed when years of service became the only quantity:
-  // this used to ask about colour first and then apply a different star sum to
-  // each answer.
-  const limitedEligible = years < maxYears;
+  // WHEN THE YEAR IS ADDED matters here. The new season begins by giving every
+  // limited player his next year of service at once (advanceYearsOfService), so
+  // by the time anyone is tagging, a yellow player's count ALREADY includes the
+  // season he would be kept into — and keeping him adds nothing. A blue or
+  // white player has not been advanced (he was not limited), so promoting him
+  // is what starts or continues his count: blue's designation year plus this
+  // one, white's first.
+  //
+  // So one number answers both questions. `starsIfKept` is the year of service
+  // he would be in; he is eligible if that is within the ceiling. A yellow
+  // player on a fourth year has AGED OUT — he cannot be kept, and the sheet
+  // shows him locked rather than leaving a manager to find out on save.
+  const starsIfKept = limited ? years : years + 1;
+  const limitedEligible = starsIfKept <= maxYears;
 
   return {
     tier: limited ? 'limited' : player?.unlimited ? 'unlimited' : 'plain',
@@ -229,13 +256,16 @@ export const keeperStatus = (player, { maxYears = KEEPER_MAX_YEARS } = {}) => {
     // recomputed in the view, so the warning and the eligibility it is warning
     // about come from one place.
     unlimitedYearExpiring: !limited && !!player?.unlimited,
+    // A yellow player whose count has run past the ceiling. Named so the sheet
+    // and the roster badge ask the same question rather than each re-deriving it.
+    agedOut: limited && !limitedEligible,
     limited: {
       eligible: limitedEligible,
-      starsIfKept: years + 1,
+      starsIfKept,
       promotion,
       reason: limitedEligible
         ? null
-        : `${years} years of service — ${maxYears} is the maximum`,
+        : `Aged out — ${maxYears} years of service`,
     },
     unlimited: {
       eligible: canBeMadeUnlimited(player),
@@ -287,6 +317,90 @@ export const plausibleStars = (prior) => {
   return new Set([1]);
 };
 
+// ── The new season begins: everyone limited gets his year ────────────────────
+
+/**
+ * One limited player, one season on. A yellow player's stars ARE his years of
+ * service, so this is the whole rule: one more of each. Anyone who is not
+ * limited is returned untouched — blue's designation year already counted, and
+ * a white player has no service to advance.
+ *
+ * This happens ONCE, when the commissioner starts the new season, and not at
+ * keeper time: from then on a player's count is the year he is in, which is
+ * what the roster badge, the keeper sheet and the aged-out lock all read.
+ */
+export const advanceYearsOfService = (player) => {
+  if (!player?.limited) return player;
+  const years = effectiveStars(player) + 1;
+  return { ...player, stars: years, yearsOfService: years };
+};
+
+/**
+ * The whole league, advanced: next-season `teams` (stored roster arrays), the
+ * force-set registry `overrides`, and a `report` of who moved.
+ *
+ * `rosters` is the EFFECTIVE roster per team — the stored array with processed
+ * transactions replayed — because a limited player who arrived by add/drop is
+ * in no stored array, and his count lives in the registry. The effective
+ * entry is also the authority on the NUMBER, since the registry merges stars
+ * upward and the stored entry can lag it; both destinations are written from
+ * it so they cannot disagree.
+ *
+ * Not idempotent — advancing twice adds two years. The caller guards that with
+ * a marker on the draft state, and the years-of-service audit would flag the
+ * result if it ever happened anyway.
+ */
+export const advanceLeagueYears = ({ teams = [], rosters = {} } = {}) => {
+  const overrides = {};
+  const report = [];
+  const nextTeams = (teams || []).map(team => {
+    const id = team.id || team.name;
+    const effective = rosters[id] || team.roster || [];
+    const advancedByName = new Map();
+    effective.forEach(p => {
+      if (!p?.name || !p.limited) return;
+      const next = advanceYearsOfService(p);
+      advancedByName.set(p.name, next);
+      overrides[p.name] = {
+        limited: true, unlimited: false, stars: next.stars, yearsOfService: next.yearsOfService,
+      };
+      report.push({
+        teamId: id, name: p.name, from: effectiveStars(p), to: next.stars,
+        agedOut: next.stars > KEEPER_MAX_YEARS,
+      });
+    });
+    return {
+      ...team,
+      roster: (team.roster || []).map(p => {
+        if (!p?.limited) return p;
+        const hit = advancedByName.get(p.name);
+        return hit ? { ...p, stars: hit.stars, yearsOfService: hit.yearsOfService } : advanceYearsOfService(p);
+      }),
+    };
+  });
+  return { teams: nextTeams, overrides, report };
+};
+
+// ── Reminders ────────────────────────────────────────────────────────────────
+
+/** How far ahead of an event managers are told. */
+export const REMINDER_LEAD_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Is this event's reminder due?
+ *
+ * Due from 24 hours before `at` until `at` itself, and only once PER DATE:
+ * `sentFor` is the `at` value a reminder last went out for, so moving the
+ * event re-arms it (the old date's reminder said the wrong time) while a
+ * second ping inside the window does nothing. An event set less than 24 hours
+ * out is due immediately — late is better than silent.
+ */
+export const reminderDue = ({ at, now = Date.now(), sentFor = null, leadMs = REMINDER_LEAD_MS } = {}) => {
+  const t = Date.parse(at);
+  if (!Number.isFinite(t) || sentFor === at) return false;
+  return now >= t - leadMs && now < t;
+};
+
 // ── What a player looks like in the new season ───────────────────────────────
 
 /**
@@ -330,11 +444,13 @@ export const keptPlayerAttrs = (player, slot, { maxYears = KEEPER_MAX_YEARS } = 
   }
 
   if (slot === 'limited') {
-    // One more year of service, drawn as one more star. stars and
-    // yearsOfService are written to the SAME number here so they cannot drift:
-    // they are two renderings of one quantity, and the app shows both (the
-    // badge on the headshot, the "(Yr N)" line beneath the name).
-    const years = status.years + 1;
+    // starsIfKept is already the right number for all three tiers: a yellow
+    // player was advanced when the season began (so keeping him adds nothing
+    // further), and a blue or white one is promoted into year two or one.
+    // stars and yearsOfService are written to the SAME number here so they
+    // cannot drift: they are two renderings of one quantity, and the app shows
+    // both (the badge on the headshot, the "(Yr N)" line beneath the name).
+    const years = status.limited.starsIfKept;
     return {
       name: player.name,
       limited: true,
@@ -636,7 +752,7 @@ export const rolloverRoster = ({
  * leaving them behind would make the next one start pre-filled with names that
  * are a season out of date.
  */
-export const rolloverTeam = ({ team, roster = [], mulligans = null } = {}) => {
+export const rolloverTeam = ({ team, roster = [], mulligans = null, keepKeepers = false } = {}) => {
   const next = {
     ...team,
     roster,
@@ -645,7 +761,11 @@ export const rolloverTeam = ({ team, roster = [], mulligans = null } = {}) => {
     segmentEarnings: 0,
     segmentFees: 0,
     transactionFees: 0,
-    keepers: null,
+    // Cleared by default: the tags were an instruction for THIS rollover. The
+    // finalize step keeps them (keepKeepers) because the draft is still to
+    // come and they are the record of who was kept; completing the draft
+    // clears them via completedTeam.
+    keepers: keepKeepers ? (team?.keepers ?? null) : null,
   };
   // set() without merge replaces the doc, so dropping the key is the clear.
   delete next.backup;
@@ -754,3 +874,35 @@ export const rolloverRegistryOverrides = (rosters = []) => {
   });
   return overrides;
 };
+
+/**
+ * Roster after the draft: the keepers already on it, then every pick in board
+ * order, each carrying what its ROUND makes him. Refuses a pick who is already
+ * on the roster (a keeper drafted by mistake would double every tally he
+ * touches), matched by identity rather than spelling.
+ */
+export const draftedRoster = ({
+  team, picks = [], registry = {}, limitedRounds = DEFAULT_LIMITED_ROUNDS,
+} = {}) => {
+  const roster = team?.roster || [];
+  const names = roster.map(p => p?.name).filter(Boolean);
+  const priorOf = registryLookup(registry);
+  const out = [...roster];
+  (picks || [])
+    .slice()
+    .sort((a, b) => Number(a.overall) - Number(b.overall))
+    .forEach(pick => {
+      if (!pick?.player) return;
+      if (new NameSet(names).has(pick.player)) {
+        throw new Error(`${team?.name || team?.id}: ${pick.player} is already on the roster`);
+      }
+      names.push(pick.player);
+      out.push(draftedPlayerAttrs(pick.player, {
+        round: pick.round, limitedRounds, prior: priorOf(pick.player),
+      }));
+    });
+  return out;
+};
+
+/** The team document once the draft is on it: keeper tags are spent. */
+export const completedTeam = ({ team, roster } = {}) => ({ ...team, roster, keepers: null });

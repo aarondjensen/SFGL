@@ -82,6 +82,9 @@ export const useDraft = (season) => {
     status,
     loading,
     keepersOpen: status === DRAFT_STATUS.KEEPERS,
+    // Keepers locked, everyone else released, room still closed: the window
+    // managers use to build their boards.
+    finalized:   status === DRAFT_STATUS.FINALIZED,
     drafting:    status === DRAFT_STATUS.DRAFTING,
     complete:    status === DRAFT_STATUS.COMPLETE,
   };

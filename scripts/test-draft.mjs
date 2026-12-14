@@ -30,6 +30,17 @@ const test = (name, fn) => {
 };
 
 const D = await import('../api/_draft.js');
+
+// The tests below state the rules as the league phrases them: a player's count
+// at the END of a season, and what keeping him does. The new season begins by
+// advancing every limited player (advanceYearsOfService), after which keeping a
+// yellow player adds nothing further — so asking "what would keeping him do?"
+// of a season-end fixture means advancing it first. These wrappers do exactly
+// what the rollover does, which keeps every assertion below meaning what it
+// always meant.
+const keeperStatus    = (p, o) => D.keeperStatus(D.advanceYearsOfService(p), o);
+const keptPlayerAttrs = (p, slot, o) => D.keptPlayerAttrs(D.advanceYearsOfService(p), slot, o);
+const canKeep         = (p, slot, o) => D.canKeep(D.advanceYearsOfService(p), slot, o);
 const { NameSet } = await import('../api/_playerNames.js');
 
 const limited = (name, stars, extra = {}) => ({
@@ -66,22 +77,22 @@ test('a plain roster entry may be MADE unlimited, but is not already', () => {
   // player is eligible for it — and is emphatically not already blue, which is
   // the distinction the whole rule rests on.
   assert.equal(D.isUnlimitedTier(plain('White')), true);
-  assert.equal(D.keeperStatus(plain('White')).unlimited.eligible, true);
-  assert.equal(D.keptPlayerAttrs(plain('White'), 'unlimited').unlimited, true);
+  assert.equal(keeperStatus(plain('White')).unlimited.eligible, true);
+  assert.equal(keptPlayerAttrs(plain('White'), 'unlimited').unlimited, true);
 });
 
 // ── Keeper eligibility ───────────────────────────────────────────────────────
 console.log('\nkeepers — three seasons, and the promotion');
 
 test('three years of service closes the yellow slot', () => {
-  const s = D.keeperStatus(limited('Maxed', 3));
+  const s = keeperStatus(limited('Maxed', 3));
   assert.equal(s.limited.eligible, false);
   assert.match(s.limited.reason, /3 years of service/);
-  assert.equal(D.canKeep(limited('Maxed', 3), 'limited'), false);
+  assert.equal(canKeep(limited('Maxed', 3), 'limited'), false);
 });
 
 test('two stars does not — he is kept into his third and last season', () => {
-  const s = D.keeperStatus(limited('OneLeft', 2));
+  const s = keeperStatus(limited('OneLeft', 2));
   assert.equal(s.limited.eligible, true);
   assert.equal(s.limited.starsIfKept, 3);
 });
@@ -89,24 +100,24 @@ test('two stars does not — he is kept into his third and last season', () => {
 test('a limited player can never fill the unlimited slot', () => {
   // Once limited, always limited — the same rule buildPlayerAttributeIndex
   // enforces on every drop and re-add.
-  assert.equal(D.keeperStatus(limited('Yellow', 1)).unlimited.eligible, false);
-  assert.equal(D.canKeep(limited('Yellow', 1), 'unlimited'), false);
+  assert.equal(keeperStatus(limited('Yellow', 1)).unlimited.eligible, false);
+  assert.equal(canKeep(limited('Yellow', 1), 'unlimited'), false);
 });
 
 test('promoting an unlimited player costs him TWO stars, not one', () => {
-  const s = D.keeperStatus(unlimited('Blue'));
+  const s = keeperStatus(unlimited('Blue'));
   assert.equal(s.limited.eligible, true);
   assert.equal(s.limited.promotion, true);
   assert.equal(s.limited.starsIfKept, 2, 'the retroactive star for his unlimited season is missing');
 });
 
 test('a promoted player has exactly one keeper season left after this one', () => {
-  const promoted = D.keptPlayerAttrs(unlimited('Blue'), 'limited');
+  const promoted = keptPlayerAttrs(unlimited('Blue'), 'limited');
   assert.equal(promoted.stars, 2);
-  assert.equal(D.keeperStatus(promoted).limited.eligible, true);
-  const nextYear = D.keptPlayerAttrs(promoted, 'limited');
+  assert.equal(keeperStatus(promoted).limited.eligible, true);
+  const nextYear = keptPlayerAttrs(promoted, 'limited');
   assert.equal(nextYear.stars, 3);
-  assert.equal(D.keeperStatus(nextYear).limited.eligible, false);
+  assert.equal(keeperStatus(nextYear).limited.eligible, false);
 });
 
 test('yellow → yellow: the ordinary keep adds a star AND a year of service', () => {
@@ -117,7 +128,7 @@ test('yellow → yellow: the ordinary keep adds a star AND a year of service', (
   // is deliberately ignored: that field counts seasons on a roster, was never
   // maintained by anything, and is absent from the sheet-derived seed. The
   // STARS are the years of service, so one star in means two years out.
-  const kept = D.keptPlayerAttrs(limited('Kept', 1, { yearsOfService: 4, starts: 12 }), 'limited');
+  const kept = keptPlayerAttrs(limited('Kept', 1, { yearsOfService: 4, starts: 12 }), 'limited');
   assert.equal(kept.stars, 2, 'a kept yellow player earns a star for the season');
   assert.equal(kept.yearsOfService, 2, 'written to the same number as stars, so they cannot drift');
   assert.equal(kept.limited, true);
@@ -125,23 +136,23 @@ test('yellow → yellow: the ordinary keep adds a star AND a year of service', (
   assert.equal(kept.starts, 0, 'the limited-start cap is per season');
 
   // All the way up, then the ceiling.
-  const two = D.keptPlayerAttrs(limited('Up', 1), 'limited');
-  const three = D.keptPlayerAttrs(two, 'limited');
+  const two = keptPlayerAttrs(limited('Up', 1), 'limited');
+  const three = keptPlayerAttrs(two, 'limited');
   assert.deepEqual([two.stars, three.stars], [2, 3]);
-  assert.equal(D.keeperStatus(three).limited.eligible, false);
+  assert.equal(keeperStatus(three).limited.eligible, false);
 });
 
 test('the unlimited slot turns a plain player blue, with no visible star', () => {
   // His service has started even though nothing shows it; the star for this
   // season appears retroactively the year he is named the keeper.
-  const kept = D.keptPlayerAttrs(plain('White'), 'unlimited');
+  const kept = keptPlayerAttrs(plain('White'), 'unlimited');
   assert.equal(kept.limited, false);
   assert.equal(kept.unlimited, true);
   assert.equal(kept.stars, 0);
 });
 
 test('career tallies survive the rollover; the season counter does not', () => {
-  const kept = D.keptPlayerAttrs(
+  const kept = keptPlayerAttrs(
     plain('White', { sfglEarnings: 1_250_000, cutsMade: 14, eventsPlayed: 19, starts: 7 }),
     'unlimited',
   );
@@ -152,8 +163,8 @@ test('career tallies survive the rollover; the season counter does not', () => {
 });
 
 test('an ineligible keeper throws rather than producing an illegal roster', () => {
-  assert.throws(() => D.keptPlayerAttrs(limited('Maxed', 3), 'limited'), /cannot be kept/);
-  assert.throws(() => D.keptPlayerAttrs(limited('Yellow', 1), 'unlimited'), /cannot be kept/);
+  assert.throws(() => keptPlayerAttrs(limited('Maxed', 3), 'limited'), /cannot be kept/);
+  assert.throws(() => keptPlayerAttrs(limited('Yellow', 1), 'unlimited'), /cannot be kept/);
 });
 
 // ── Drafted players ──────────────────────────────────────────────────────────
@@ -195,7 +206,7 @@ test('KEEPING credits years of service; DRAFTING does not', () => {
   // on two. The same player released and taken in round one by somebody else
   // arrives on one, because he came out of the pool with nothing.
   const blue = unlimited('Blue');
-  assert.equal(D.keeperStatus(blue).limited.starsIfKept, 2, 'his blue year counts when YOU keep him');
+  assert.equal(keeperStatus(blue).limited.starsIfKept, 2, 'his blue year counts when YOU keep him');
   assert.equal(D.draftedPlayerAttrs('Blue', { round: 1, prior: blue }).stars, 1, 'it does not survive the pool');
 });
 
@@ -217,7 +228,7 @@ test('a released 3-year yellow is keepable again once re-drafted yellow', () => 
   // one — and he has two keeper seasons ahead of him again.
   const p = D.draftedPlayerAttrs('Rory', { round: 1, limitedRounds: 2, prior: limited('Rory', 3) });
   assert.equal(p.stars, 1);
-  assert.equal(D.keeperStatus(p).limited.eligible, true);
+  assert.equal(keeperStatus(p).limited.eligible, true);
 });
 
 test('blue is a ONE-YEAR designation — it cannot be spent twice', () => {
@@ -228,10 +239,10 @@ test('blue is a ONE-YEAR designation — it cannot be spent twice', () => {
   assert.equal(D.canBeMadeUnlimited(unlimited('Blue')), false);
   assert.equal(D.canBeMadeUnlimited(limited('Gold', 1)), false);
 
-  const status = D.keeperStatus(unlimited('Blue'));
+  const status = keeperStatus(unlimited('Blue'));
   assert.equal(status.unlimited.eligible, false);
   assert.match(status.unlimited.reason, /back into the draft/);
-  assert.throws(() => D.keptPlayerAttrs(unlimited('Blue'), 'unlimited'), /cannot be kept/);
+  assert.throws(() => keptPlayerAttrs(unlimited('Blue'), 'unlimited'), /cannot be kept/);
 });
 
 test('yellow can never become blue, by any path', () => {
@@ -242,8 +253,8 @@ test('yellow can never become blue, by any path', () => {
 
   // the keeper slot
   assert.equal(D.canBeMadeUnlimited(gold), false);
-  assert.equal(D.keeperStatus(gold).unlimited.eligible, false);
-  assert.throws(() => D.keptPlayerAttrs(gold, 'unlimited'), /cannot be kept/);
+  assert.equal(keeperStatus(gold).unlimited.eligible, false);
+  assert.throws(() => keptPlayerAttrs(gold, 'unlimited'), /cannot be kept/);
 
   // the draft, in a round that produces uncapped players
   const redrafted = D.draftedPlayerAttrs('Gold', { round: 7, limitedRounds: 2, prior: gold });
@@ -253,7 +264,7 @@ test('yellow can never become blue, by any path', () => {
   assert.equal(D.starCorrectionOverrides([gold]).Gold.unlimited, false);
 
   // and the rollover
-  assert.equal(D.rolloverRegistryOverrides([[D.keptPlayerAttrs(gold, 'limited')]]).Gold.unlimited, false);
+  assert.equal(D.rolloverRegistryOverrides([[keptPlayerAttrs(gold, 'limited')]]).Gold.unlimited, false);
 });
 
 test('a correction never mints a blue designation either', () => {
@@ -278,51 +289,51 @@ test('the years-of-service step carries the flag rather than deriving it', () =>
 test('a blue player whose year is up is flagged as expiring', () => {
   // The keeper sheet warns on this, and gets the answer from here rather than
   // re-deriving "is he blue" beside the eligibility that depends on it.
-  assert.equal(D.keeperStatus(unlimited('Blue')).unlimitedYearExpiring, true);
-  assert.equal(D.keeperStatus(plain('White')).unlimitedYearExpiring, false);
-  assert.equal(D.keeperStatus(limited('Gold', 1)).unlimitedYearExpiring, false);
+  assert.equal(keeperStatus(unlimited('Blue')).unlimitedYearExpiring, true);
+  assert.equal(keeperStatus(plain('White')).unlimitedYearExpiring, false);
+  assert.equal(keeperStatus(limited('Gold', 1)).unlimitedYearExpiring, false);
 });
 
 test('his way out is the limited slot, which stays open to him', () => {
   // "Tagged as limited or back in the draft" — so the one door must not be
   // closed by the rule that shuts the other.
   const blue = unlimited('Blue');
-  assert.equal(D.keeperStatus(blue).limited.eligible, true);
-  assert.equal(D.keptPlayerAttrs(blue, 'limited').stars, 2);
+  assert.equal(keeperStatus(blue).limited.eligible, true);
+  assert.equal(keptPlayerAttrs(blue, 'limited').stars, 2);
 });
 
 test('a white player may be tagged limited directly, starting on one', () => {
   // He skips blue, so there is no unlimited season to credit him for — and
   // three keeper seasons ahead of him rather than two.
   const white = plain('Prospect', { yearsOfService: 2 });
-  assert.equal(D.keeperStatus(white).limited.eligible, true);
-  const kept = D.keptPlayerAttrs(white, 'limited');
+  assert.equal(keeperStatus(white).limited.eligible, true);
+  const kept = keptPlayerAttrs(white, 'limited');
   assert.equal(kept.limited, true);
   assert.equal(kept.stars, 1);
 });
 
 test('the three tiers are named by keeperStatus', () => {
-  assert.equal(D.keeperStatus(limited('Gold', 2)).tier, 'limited');
-  assert.equal(D.keeperStatus(unlimited('Blue')).tier, 'unlimited');
-  assert.equal(D.keeperStatus(plain('White')).tier, 'plain');
+  assert.equal(keeperStatus(limited('Gold', 2)).tier, 'limited');
+  assert.equal(keeperStatus(unlimited('Blue')).tier, 'unlimited');
+  assert.equal(keeperStatus(plain('White')).tier, 'plain');
 });
 
 test('the white → blue → gold pipeline spends exactly three seasons', () => {
   // The league's own statement of it: a year as unlimited is year one, the
   // first year as a keeper is year two, and the third is the last.
-  const yearOne   = D.keptPlayerAttrs(plain('Prospect'), 'unlimited');
+  const yearOne   = keptPlayerAttrs(plain('Prospect'), 'unlimited');
   assert.deepEqual(
     { limited: yearOne.limited, unlimited: yearOne.unlimited, stars: yearOne.stars },
     { limited: false, unlimited: true, stars: 0 },
   );
 
-  const yearTwo = D.keptPlayerAttrs(yearOne, 'limited');
+  const yearTwo = keptPlayerAttrs(yearOne, 'limited');
   assert.equal(yearTwo.limited, true);
   assert.equal(yearTwo.stars, 2, 'his unlimited season is year one');
 
-  const yearThree = D.keptPlayerAttrs(yearTwo, 'limited');
+  const yearThree = keptPlayerAttrs(yearTwo, 'limited');
   assert.equal(yearThree.stars, 3);
-  assert.equal(D.keeperStatus(yearThree).limited.eligible, false, 'three is the end of it');
+  assert.equal(keeperStatus(yearThree).limited.eligible, false, 'three is the end of it');
 });
 
 test('years of service reads off colour, not off the stale field', () => {
@@ -341,15 +352,15 @@ test('the yellow slot takes any colour under the ceiling', () => {
   // "Anyone can be a yellow keeper, unless they already have three years of
   // service." One test for all three tiers — this used to ask about colour
   // first and apply a different sum to each answer.
-  assert.equal(D.keeperStatus(plain('W')).limited.eligible, true);
-  assert.equal(D.keeperStatus(unlimited('B')).limited.eligible, true);
-  assert.equal(D.keeperStatus(limited('Y', 2)).limited.eligible, true);
-  assert.equal(D.keeperStatus(limited('Y', 3)).limited.eligible, false);
+  assert.equal(keeperStatus(plain('W')).limited.eligible, true);
+  assert.equal(keeperStatus(unlimited('B')).limited.eligible, true);
+  assert.equal(keeperStatus(limited('Y', 2)).limited.eligible, true);
+  assert.equal(keeperStatus(limited('Y', 3)).limited.eligible, false);
 
   // And the cost is always one more year, drawn as one more star.
-  assert.equal(D.keptPlayerAttrs(plain('W'), 'limited').stars, 1);
-  assert.equal(D.keptPlayerAttrs(unlimited('B'), 'limited').stars, 2);
-  assert.equal(D.keptPlayerAttrs(limited('Y', 2), 'limited').stars, 3);
+  assert.equal(keptPlayerAttrs(plain('W'), 'limited').stars, 1);
+  assert.equal(keptPlayerAttrs(unlimited('B'), 'limited').stars, 2);
+  assert.equal(keptPlayerAttrs(limited('Y', 2), 'limited').stars, 3);
 });
 
 test('stars and years of service are written to one number', () => {
@@ -357,7 +368,7 @@ test('stars and years of service are written to one number', () => {
   // "(Yr N)" line under the name — so a keep must not move one without the
   // other.
   [plain('W'), unlimited('B'), limited('Y', 1), limited('Y', 2)].forEach(p => {
-    const kept = D.keptPlayerAttrs(p, 'limited');
+    const kept = keptPlayerAttrs(p, 'limited');
     assert.equal(kept.stars, kept.yearsOfService, `${p.name} drifted`);
   });
 });
@@ -528,7 +539,8 @@ const TEAM = {
   id: 'a', name: 'Alpha',
   lineup: ['Old Guy'], backup: 'Bench Guy',
   earnings: 500, segmentEarnings: 100, segmentFees: 8, transactionFees: 8,
-  roster: [limited('Yellow One', 1), plain('White One'), limited('Maxed', 3)],
+  // Season-end counts, advanced as the new season does before anyone tags.
+  roster: [limited('Yellow One', 1), plain('White One'), limited('Maxed', 3)].map(D.advanceYearsOfService),
 };
 
 test('the new roster is the two keepers followed by the picks, in board order', () => {
@@ -717,7 +729,7 @@ test('the players at the cap are the ones who cannot be kept', () => {
   assert.deepEqual(capped, ['Hideki Matsuyama', 'Rory McIlroy', 'Scottie Scheffler', 'Tommy Fleetwood']);
   capped.forEach(name => {
     const row = seedMod.KEEPER_SEED_2026.find(r => r.player === name);
-    assert.equal(D.keeperStatus(limited(name, row.stars)).limited.eligible, false);
+    assert.equal(keeperStatus(limited(name, row.stars)).limited.eligible, false);
   });
 });
 
@@ -840,11 +852,11 @@ for (const [label, prior] of Object.entries(PRIORS)) {
   test(`${label}: every count the rollover can produce is plausible`, () => {
     const allowed = D.plausibleStars(prior);
     // Kept into the yellow slot — only possible while he is under the ceiling.
-    if (prior && D.keeperStatus(prior).limited.eligible) {
-      assert.ok(allowed.has(D.keptPlayerAttrs(prior, 'limited').stars), 'a kept yellow keeper');
+    if (prior && keeperStatus(prior).limited.eligible) {
+      assert.ok(allowed.has(keptPlayerAttrs(prior, 'limited').stars), 'a kept yellow keeper');
     }
     if (!prior) { /* a stranger cannot be kept */ } else if (!prior.limited && !prior.unlimited) {
-      assert.ok(allowed.has(D.keptPlayerAttrs(prior, 'limited').stars), 'a white player tagged yellow');
+      assert.ok(allowed.has(keptPlayerAttrs(prior, 'limited').stars), 'a white player tagged yellow');
     }
     // Released, then drafted in a yellow round: one star, whatever he was.
     assert.ok(allowed.has(D.draftedPlayerAttrs('X', { round: 1, limitedRounds: 2, prior }).stars));

@@ -143,6 +143,10 @@ console.log('\nthe 2025 archive, extracted from the Google Sheet');
 const { readFileSync: rf } = await import('node:fs');
 const a25 = JSON.parse(rf('scripts/fixtures/season-archive-2025.json', 'utf8'));
 const D = await import('../api/_draft.js');
+// Season-end archive entries, asked what keeping them would do: advance first,
+// exactly as the new season does (see the note in scripts/test-draft.mjs).
+const keeperStatus    = (p, o) => D.keeperStatus(D.advanceYearsOfService(p), o);
+const keptPlayerAttrs = (p, slot, o) => D.keptPlayerAttrs(D.advanceYearsOfService(p), slot, o);
 const { NameSet } = await import('../api/_playerNames.js');
 const seed26 = await import('../src/pages/admin/keeperSeed2026.js');
 
@@ -225,9 +229,9 @@ test('every 2025 → 2026 yellow is a transition the rules allow', () => {
           `${p.name}: ${p.stars}★ on ${team.id} → ${next.stars}★ is neither a keep nor a redraft`,
         );
         if (next.stars === p.stars + 1) {
-          assert.equal(D.keeperStatus(p).limited.eligible, true,
+          assert.equal(keeperStatus(p).limited.eligible, true,
             `${p.name} was kept at ${p.stars}★ but the rules say he could not be`);
-          assert.equal(D.keptPlayerAttrs(p, 'limited').stars, next.stars, p.name);
+          assert.equal(keptPlayerAttrs(p, 'limited').stars, next.stars, p.name);
         }
       } else {
         // A different team can only have got him through the draft, and the
@@ -245,7 +249,7 @@ test('a maxed-out yellow came back at one star, not four', () => {
   // wipe working — and it is exactly what draftedPlayerAttrs now produces.
   const aberg25 = a25.teams.flatMap(t => t.roster).find(p => /Åberg|Aberg/.test(p.name));
   assert.equal(aberg25.stars, 3);
-  assert.equal(D.keeperStatus(aberg25).limited.eligible, false, 'he should be unkeepable');
+  assert.equal(keeperStatus(aberg25).limited.eligible, false, 'he should be unkeepable');
 
   const aberg26 = seed26.KEEPER_SEED_2026.find(r => /Åberg|Aberg/.test(r.player));
   assert.equal(aberg26.stars, 1);

@@ -341,6 +341,64 @@ export function getETClock() {
   };
 }
 
+// ── Scheduling an event in ET ────────────────────────────────────────────────
+// The commissioner types an offseason date ("Sat 9 Jan, 8:00 PM") meaning
+// Eastern time, from whatever time zone their phone is in. The stored value is
+// an absolute instant (ISO, UTC), so these two functions are the only place a
+// wall-clock string and an instant are converted — new Date('2027-01-09T20:00')
+// would read it in the DEVICE's zone, which is exactly the bug the rest of this
+// file exists to avoid.
+
+/** 'YYYY-MM-DDTHH:mm' meaning ET → the ISO instant, DST-correct. Null if unparseable. */
+export function etWallToIso(wall) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(wall || ''));
+  if (!m) return null;
+  const [y, mo, d, h, mi] = m.slice(1).map(Number);
+  const wallAsUtc = Date.UTC(y, mo - 1, d, h, mi);
+  // Offset of ET from UTC at (roughly) that instant; one correction pass lands
+  // on the right side of a DST change.
+  const offsetAt = (instant) => {
+    const p = getETParts(new Date(instant));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(instant / 60000) * 60000;
+  };
+  let instant = wallAsUtc - offsetAt(wallAsUtc);
+  instant = wallAsUtc - offsetAt(instant);
+  return new Date(instant).toISOString();
+}
+
+/** An ISO instant → 'YYYY-MM-DDTHH:mm' on the ET wall clock (for a datetime-local input). */
+export function isoToEtWall(iso) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  const p = getETParts(new Date(t));
+  const two = (n) => String(n).padStart(2, '0');
+  return `${p.year}-${two(p.month)}-${two(p.day)}T${two(p.hour)}:${two(p.minute)}`;
+}
+
+/** "Sat, Jan 9 · 8:00 PM ET" for an ISO instant. */
+export function formatETDateTime(iso) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  const day = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric',
+  }).format(new Date(t));
+  const time = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit',
+  }).format(new Date(t));
+  return `${day} · ${time} ET`;
+}
+
+/** "2d 4h", "5h 12m", "under 1m" — time left until an instant. Empty once it has passed. */
+export function formatCountdown(iso, now = Date.now()) {
+  const ms = Date.parse(iso) - now;
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const mins = Math.floor(ms / 60000);
+  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return m > 0 ? `${m}m` : 'under 1m';
+}
+
 // ── Waiver cutoff ────────────────────────────────────────────────────────────
 // Fallbacks when league_settings carries no explicit cutoff: Tuesday 8:00 PM ET.
 // Previously repeated as `?? 2` / `?? 20` / `?? 0` at every call site that read

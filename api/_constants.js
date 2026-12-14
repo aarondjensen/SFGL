@@ -64,6 +64,7 @@ export const isPgaTourTournament = (t) => {
 // matching pushNotifications.js entry.
 export const DEFAULTS_ON = new Set([
   'waivers', 'lineupLock', 'freeAgent', 'results', 'commishModified', 'leadChange', 'fieldCheck',
+  'offseason',
 ]);
 
 // Resolve one team's preference for one event on one channel. This is the
