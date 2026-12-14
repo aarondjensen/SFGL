@@ -16,6 +16,10 @@ import { cutRuleForfeit, DEFAULT_LINEUP_SIZE } from '../../api/_rules.js';
 import { fieldMap, matchSeason, leadersAfter } from './lib.mjs';
 import { SHEET_NAME_FIXES } from './name-fixes.mjs';
 
+// Results ESPN serves no field for (match play, team events), keyed by ESPN event
+// id and hand-sourced with their URL — see manual-results.json.
+const MANUAL = JSON.parse(fs.readFileSync(new URL('./manual-results.json', import.meta.url), 'utf8'));
+
 const MAJOR = /masters tournament|u\.?s\.? open|^the open|pga championship/i;
 export const isMajor = name => MAJOR.test(name) && !/senior|women|junior|champions tour|zurich/i.test(name);
 // Round-leader bonus per round for a regular event. 10/20/30k through 2023
@@ -31,6 +35,15 @@ const fixes = new NameMap(SHEET_NAME_FIXES);
 for (const y of years) {
   const S = JSON.parse(fs.readFileSync(`${sheetsDir}/${y}.json`));
   const E = JSON.parse(fs.readFileSync(`${espnDir}/${y}.json`)).events;
+  // Fill empty-field events from the hand-sourced results. Ids come from the
+  // same season's other fields through NameMap, so those lines still carry an
+  // ESPN athlete id. No rounds => no round-leader bonus, which is right for
+  // match play (money only).
+  const known = new NameMap([].concat(...E.map(e => e.field.filter(f => f.id && f.name).map(f => [f.name, f.id]))));
+  for (const m of MANUAL.filter(m => m.season === Number(y))) {
+    const ev = E.find(e => String(e.id) === m.espnEventId);
+    if (ev && !ev.field.length) ev.field = m.field.map(f => ({ ...f, id: known.get(f.name) ?? null, amateur: false, rounds: [] }));
+  }
   const M = matchSeason(S.events, E);
   const out = { season: Number(y), events: [], unresolved: [], unmatchedTabs: [] };
   S.events.forEach((se, i) => {
@@ -40,13 +53,15 @@ for (const y of years) {
     else {
       const e = m.ev;
       ev.espn = { id: e.id, name: e.name, start: e.start, end: e.end, purse: e.purse, fieldSize: e.field.length };
-      if (!e.field.length) ev.status = 'no-espn-field'; // match play / team events: ESPN serves no competitors
+      if (!e.field.length) ev.status = 'no-espn-field';
+      else if (MANUAL.some(x => String(x.espnEventId) === String(e.id) && x.season === Number(y))) ev.manual = true; // match play / team events: ESPN serves no competitors
     }
     const major = ev.espn ? isMajor(ev.espn.name) : false;
     const mult = major ? 2 : 1;
     const REG = regFor(Number(y));
     ev.major = major;
     ev.flags = [];
+    if (ev.manual) { ev.flags.push('hand-sourced-results'); delete ev.manual; }
     if (ev.status !== 'ok') ev.flags.push(ev.status);
     // From 2019 the Tour Championship is a FedEx staggered start: ESPN's money is
     // real but round-leader bonuses come off scores that began at different

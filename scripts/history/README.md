@@ -7,7 +7,9 @@ Firestore `history_*` collections (layout: `api/_history.js`).
 extract_sheets.py   season .xlsx  ->  <sheets>/<year>.json   (lineups + whatever values survive)
 fetch-espn.mjs      ESPN          ->  <espn>/<year>.json     (full-field results; NODE_USE_ENV_PROXY=1)
 reconstruct.mjs     both          ->  scripts/history/data/  (committed)
-../import-history.mjs  data/      ->  Firestore              (dry run unless --apply)
+extract_league.py   season .xlsx  ->  <league>/<year>.league.json  (rosters, DRAFT, Transactions tabs)
+build-league.mjs    + ESPN ids    ->  scripts/history/league/  (committed)
+../import-history.mjs  data/ + league/  ->  Firestore          (dry run unless --apply)
 ```
 
 `python3 -I scripts/history/extract_sheets.py <dir of YYYY.xlsx> <out> [years]`
@@ -33,11 +35,14 @@ play / team events and sheet-side typos. Season champions match the Records
 workbook in every year checked (`scripts/test-history.mjs`).
 
 ## Known gaps
-- WGC Match Play and Zurich team events: ESPN serves no competitors, so those
+- (Resolved for 2018 via `manual-results.json`: Match Play and Zurich payouts sourced from the web, URLs recorded in the file. The league fielded no Zurich lineups in 2018.) Previously: WGC Match Play and Zurich team events: ESPN serves no competitors, so those
   events carry lineups but no values where the sheet is also gone (2018: both;
   2023: Match Play). 2018 Lutz is $824k short of the published total for this reason.
 - 2023/2024 champions are +$60k and 2025 TJ -$40k / Josh +$60k vs published: one
   round-leader bonus each, almost certainly a mulligan forfeit the lineup tabs
   do not show.
 - 2019 Tour Championship (and later) is a FedEx staggered start; flagged `staggered-start`.
-- Not yet archived: rosters, drafts, transactions, fees/swing awards, Records totals 2011-2014.
+- Rosters are the final roster only (not week by week); draft 2020 is a round grid with no overall order.
+- A name no event field carries keeps `playerId: null` (about 5-10% of roster/transaction names, mostly keepers who never played that year).
+- `records.json` (extract_records.py): the league's published record book, 2011-2026 — champions, wins / non-start wins / finish tables, swing totals 2013-2026. 2011-2014 exist only here. Stored as published; the rebuild is tested against it. The Swings tab's 2015 Josh Fano row is exactly $1,000,000 under the season workbook and ESPN (a typo there).
+- Not yet archived: side-action sheets.

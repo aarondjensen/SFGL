@@ -129,7 +129,10 @@ test('#archive survives a reload', () => {
   // It is reached from the More menu, so it is not in TABS — but a deep link
   // and a refresh still have to land on it rather than falling through to
   // Standings.
-  assert.match(app, /const EXTRA_TAB_IDS = \['archive'\]/);
+  // The list may grow (the Stats page is another More-menu route); what must
+  // hold is that each route is in it, so a reload lands back on the page.
+  assert.match(app, /const EXTRA_TAB_IDS = \[[^\]]*'archive'[^\]]*\]/);
+  assert.match(app, /const EXTRA_TAB_IDS = \[[^\]]*'stats'[^\]]*\]/);
   assert.match(app, /new Set\(\[\.\.\.TABS\.map\(t => t\.id\), \.\.\.EXTRA_TAB_IDS\]\)/);
 });
 

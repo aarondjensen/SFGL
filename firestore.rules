@@ -398,6 +398,29 @@ service cloud.firestore {
       allow delete:         if isMember() && ownsTeam(resource.data.get('teamId', null));
     }
 
+    // ── League history (2011-2026) ──────────────────────────────────────────
+    // The historical-results database behind the future Stats section; layout in
+    // api/_history.js. Written ONLY by scripts/import-history.mjs through
+    // firebase-admin, which bypasses rules — so no client write is ever allowed
+    // here, commissioner included. A commissioner token in a browser is the
+    // wrong tool for rewriting rebuilt data, and "read-only to every client" is
+    // the property worth keeping provable. Reads follow the rest of the league's
+    // data: any signed-in user, guests included.
+    //
+    // One rule per collection rather than a pattern, so scripts/test-firestore-
+    // rules.mjs can check this list against HISTORY_COLLECTIONS and a collection
+    // added there without a rule here fails the test instead of the app.
+    match /history_seasons/{doc} { allow read: if signedIn(); allow write: if false; }
+    match /history_events/{doc} { allow read: if signedIn(); allow write: if false; }
+    match /history_lines/{doc} { allow read: if signedIn(); allow write: if false; }
+    match /history_players/{doc} { allow read: if signedIn(); allow write: if false; }
+    match /history_field/{doc} { allow read: if signedIn(); allow write: if false; }
+    match /history_rosters/{doc} { allow read: if signedIn(); allow write: if false; }
+    match /history_drafts/{doc} { allow read: if signedIn(); allow write: if false; }
+    match /history_transactions/{doc} { allow read: if signedIn(); allow write: if false; }
+    match /history_records/{doc} { allow read: if signedIn(); allow write: if false; }
+    match /history_swings/{doc} { allow read: if signedIn(); allow write: if false; }
+
     // ── Anything not named above ────────────────────────────────────────────
     // Default deny. A new collection is invisible and unwritable until someone
     // adds a rule for it on purpose.

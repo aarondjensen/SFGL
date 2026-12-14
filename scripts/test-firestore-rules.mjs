@@ -19,6 +19,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { HISTORY_COLLECTIONS } from '../api/_history.js';
+
+// Server-written collections the app does not touch yet (the Stats section will).
+const HISTORY = new Set(Object.values(HISTORY_COLLECTIONS));
 
 let passed = 0;
 const test = (name, fn) => {
@@ -72,8 +76,18 @@ test('every collection the app uses has a rule', () => {
 test('every collection the rules declare is still used', () => {
   // A rule for a collection nobody touches is dead weight that reads as
   // documentation of a thing that exists. tournament_results was exactly this.
-  const orphaned = [...declared].filter(c => !used.has(c)).sort();
+  const orphaned = [...declared].filter(c => !used.has(c) && !HISTORY.has(c)).sort();
   assert.deepEqual(orphaned, [], `rule for unused collection: ${orphaned.join(', ')}`);
+});
+
+test('every history_* collection has a rule, and it is read-only to clients', () => {
+  // Written only by scripts/import-history.mjs (firebase-admin bypasses rules),
+  // so a client write rule here would be a hole, not a feature.
+  for (const c of HISTORY) {
+    assert.ok(declared.has(c), `no rule for ${c}`);
+    assert.match(rules, new RegExp(`match /${c}/\\{doc\\} \\{ allow read: if signedIn\\(\\); allow write: if false; \\}`),
+      `${c} is not read-only`);
+  }
 });
 
 test('team_claims specifically is covered', () => {

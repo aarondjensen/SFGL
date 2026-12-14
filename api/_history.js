@@ -25,6 +25,18 @@
 //                                     "Aaron's earnings by year" are single-
 //                                     collection queries with no joins.
 //   history_players/{espnId}          identity: the stable id the lines carry
+//   history_rosters/{year}-{manager}  the season's final roster, with keeper stars
+//                                     and each player's "x of y" starts
+//   history_drafts/{year}-{nnn}       one per pick (2020's grid draft has no
+//                                     overall order: keyed by round + manager)
+//   history_transactions/{year}-{nnn} one per add/drop, with the fee charged
+//   history_records/{year}            the league's own record book for the year:
+//                                     champion, winning total and margin, and
+//                                     per-manager event wins / non-start wins /
+//                                     final finish. 2011-2014 exist ONLY here —
+//                                     no workbook for those years survives.
+//   history_swings/{year}-{manager}   earnings per swing (West/Spring/Summer/
+//                                     Fall), as the Records workbook published them
 //   history_field/{year}-{espnEventId}  full-field results (optional; needs the
 //                                     ESPN fetch), for league-vs-field stats
 //
@@ -41,6 +53,11 @@ export const HISTORY_COLLECTIONS = {
   lines: 'history_lines',
   players: 'history_players',
   field: 'history_field',
+  rosters: 'history_rosters',
+  drafts: 'history_drafts',
+  transactions: 'history_transactions',
+  records: 'history_records',
+  swings: 'history_swings',
 };
 
 // Firestore caps a document at 1 MiB; refuse early with a message that names
@@ -165,13 +182,74 @@ export function buildFieldDocs(espn, wanted) {
     docs.push({
       id: fieldKey(season, ev.id),
       data: {
-        season, espnEventId: String(ev.id), name: ev.name, start: ev.start, end: ev.end, purse: ev.purse ?? null,
+        season, espnEventId: String(ev.id), name: ev.name ?? null, start: ev.start ?? null, end: ev.end ?? null, purse: ev.purse ?? null,
+        // Every field coalesced to null: hand-sourced results have no score or
+        // rounds, and Firestore rejects `undefined` (it killed an import batch).
         field: ev.field.map(f => ({
-          id: f.id, name: f.name, pos: f.pos, status: f.status, amateur: f.amateur,
-          earnings: f.earnings, score: f.score, rounds: (f.rounds || []).map(r => r.v),
+          id: f.id ?? null, name: f.name ?? null, pos: f.pos ?? null, status: f.status ?? null, amateur: !!f.amateur,
+          earnings: f.earnings ?? 0, score: f.score ?? null, rounds: (f.rounds || []).map(r => r.v ?? null),
         })),
       },
     });
   }
   return docs;
+}
+
+/**
+ * Rosters, draft picks and transactions for one season, from
+ * scripts/history/league/<year>.json. Pure, like buildSeasonDocs.
+ * Returns { rosters, drafts, transactions } as arrays of { id, data }.
+ */
+export function buildLeagueDocs(data) {
+  const season = Number(data.season);
+  const rosters = data.rosters.map(r => ({
+    id: `${season}-${r.managerId ?? slug(r.label)}`,
+    data: { season, managerId: r.managerId, manager: r.manager, teamLabel: r.label, players: r.players },
+  }));
+  const drafts = (data.draft || []).map((p, i) => ({
+    id: p.overall != null ? `${season}-${String(p.overall).padStart(3, '0')}` : `${season}-r${pad2(p.round)}-${p.managerId ?? slug(p.team)}`,
+    data: { season, index: i + 1, ...p },
+  }));
+  const transactions = data.transactions.map((t, i) => ({
+    id: `${season}-${String(i + 1).padStart(3, '0')}`,
+    data: { season, ...t },
+  }));
+  return { rosters, drafts, transactions };
+}
+
+/**
+ * The league's published record book (scripts/history/records.json, from the
+ * Records workbook): champions 2011-2026, wins / non-start wins / finish tables,
+ * and swing totals 2013-2026. These are the league's own numbers, so they are
+ * stored as published and never recomputed — the reconstructed seasons are
+ * checked AGAINST them (scripts/test-history.mjs), not the other way round.
+ * Returns { records, swings } as arrays of { id, data }.
+ */
+export function buildRecordsDocs(rec) {
+  const seasons = new Set(rec.champions.map(c => c.season));
+  const records = [...seasons].sort().map(season => {
+    const c = rec.champions.find(x => x.season === season);
+    const y = String(season);
+    return {
+      id: String(season),
+      data: {
+        season,
+        champion: { managerId: managerId(c.manager), manager: c.manager, teamLabel: c.label, total: c.total, margin: c.margin },
+        managers: MANAGERS.map(m => ({
+          managerId: m.id, manager: m.name,
+          eventWins: rec.wins?.[m.name]?.[y] ?? null,
+          nonStartWins: rec.nonStartWins?.[m.name]?.[y] ?? null,
+          finish: rec.finish?.[m.name]?.[y] ?? null,
+        })),
+      },
+    };
+  });
+  const swings = rec.swings.map(w => ({
+    id: `${w.season}-${managerId(w.manager) ?? slug(w.team)}`,
+    data: {
+      season: w.season, managerId: managerId(w.manager), manager: w.manager, teamLabel: w.team,
+      tournaments: w.tournaments ?? null, west: w.west, spring: w.spring, summer: w.summer, fall: w.fall, total: w.total,
+    },
+  }));
+  return { records, swings };
 }

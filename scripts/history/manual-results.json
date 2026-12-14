@@ -1,0 +1,770 @@
+[
+{
+"season": 2018,
+"espnEventId": "3772",
+"name": "WGC-Dell Technologies Match Play",
+"source": "https://salarysport.com/golf/tournament/world-golf-championships-dell-technologies-match-play/2018/ ; https://thegolfnewsnet.com/golfnewsnetteam/2018/03/25/2018-wgc-dell-technologies-match-play-final-results-prize-money-payouts-leaderboard-108919/",
+"note": "Money only (match play has no round leader). Only the 53 listed cheques; 2018 lineups all appear.",
+"field": [
+{
+"name": "Bubba Watson",
+"pos": "1",
+"earnings": 1700000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Kevin Kisner",
+"pos": "2",
+"earnings": 1072000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Alex Noren",
+"pos": "3",
+"earnings": 695000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Justin Thomas",
+"pos": "4",
+"earnings": 559000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Cameron Smith",
+"pos": "T5",
+"earnings": 306000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Ian Poulter",
+"pos": "T5",
+"earnings": 306000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Kyle Stanley",
+"pos": "T5",
+"earnings": 306000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Brian Harman",
+"pos": "T9",
+"earnings": 163000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Charles Howell III",
+"pos": "T9",
+"earnings": 163000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Louis Oosthuizen",
+"pos": "T9",
+"earnings": 163000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Matt Kuchar",
+"pos": "T9",
+"earnings": 163000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Patrick Reed",
+"pos": "T9",
+"earnings": 163000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Sergio Garcia",
+"pos": "T9",
+"earnings": 163000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Si Woo Kim",
+"pos": "T9",
+"earnings": 163000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Tyrrell Hatton",
+"pos": "T9",
+"earnings": 163000.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Adam Hadwin",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Brendan Steele",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Francesco Molinari",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Jason Dufner",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Jordan Spieth",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Patrick Cantlay",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Paul Casey",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Peter Uihlein",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Phil Mickelson",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Tommy Fleetwood",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Tony Finau",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Xander Schauffele",
+"pos": "T17",
+"earnings": 97917.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Branden Grace",
+"pos": "T29",
+"earnings": 77429.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Chez Reavie",
+"pos": "T29",
+"earnings": 77429.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Gary Woodland",
+"pos": "T29",
+"earnings": 77429.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Webb Simpson",
+"pos": "T29",
+"earnings": 77429.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Charley Hoffman",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Charl Schwartzel",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Hideki Matsuyama",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "James Hahn",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Jason Day",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Keegan Bradley",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Kevin Chappell",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Patton Kizzire",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Rafa Cabrera Bello",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Rory McIlroy",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Ross Fisher",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Russell Henley",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Zach Johnson",
+"pos": "T36",
+"earnings": 65500.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Jhonattan Vegas",
+"pos": "T52",
+"earnings": 54214.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Jon Rahm",
+"pos": "T52",
+"earnings": 54214.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Kevin Na",
+"pos": "T52",
+"earnings": 54214.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Marc Leishman",
+"pos": "T52",
+"earnings": 54214.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Pat Perez",
+"pos": "T52",
+"earnings": 54214.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Thomas Pieters",
+"pos": "T52",
+"earnings": 54214.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Daniel Berger",
+"pos": "T59",
+"earnings": 50250.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Dustin Johnson",
+"pos": "T59",
+"earnings": 50250.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Luke List",
+"pos": "T59",
+"earnings": 50250.0,
+"status": "STATUS_FINISH"
+}
+]
+},
+{
+"season": 2018,
+"espnEventId": "401025248",
+"name": "Zurich Classic of New Orleans (team event)",
+"source": "https://thegolfnewsnet.com/ryan_ballengee/2018/04/29/2018-zurich-classic-final-results-prize-money-payouts-leaderboard-109386",
+"note": "Per-player share of the team cheque. The league fielded no Zurich lineups in 2018, so no team total depends on it.",
+"field": [
+{
+"name": "Billy Horschel",
+"pos": "1",
+"earnings": 1036800.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Scott Piercy",
+"pos": "1",
+"earnings": 1036800.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Jason Dufner",
+"pos": "2",
+"earnings": 417600.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Pat Perez",
+"pos": "2",
+"earnings": 417600.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Louis Oosthuizen",
+"pos": "3",
+"earnings": 273600.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Charl Schwartzel",
+"pos": "3",
+"earnings": 273600.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Tommy Fleetwood",
+"pos": "T4",
+"earnings": 232200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Chris Paisley",
+"pos": "T4",
+"earnings": 232200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Chesson Hadley",
+"pos": "T4",
+"earnings": 187200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Brice Garnett",
+"pos": "T4",
+"earnings": 187200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Tony Finau",
+"pos": "6",
+"earnings": 187200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Daniel Summerhays",
+"pos": "6",
+"earnings": 187200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Patrick Cantlay",
+"pos": "T7",
+"earnings": 127200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Patrick Reed",
+"pos": "T7",
+"earnings": 127200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Russell Knox",
+"pos": "T7",
+"earnings": 127200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Martin Laird",
+"pos": "T7",
+"earnings": 127200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Adam Schenk",
+"pos": "T7",
+"earnings": 127200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Tyler Duncan",
+"pos": "T7",
+"earnings": 127200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Greg Chalmers",
+"pos": "T10",
+"earnings": 73512.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Cameron Percy",
+"pos": "T10",
+"earnings": 73512.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Brendon de Jonge",
+"pos": "T10",
+"earnings": 73512.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Troy Merritt",
+"pos": "T10",
+"earnings": 73512.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "David Hearn",
+"pos": "T10",
+"earnings": 73512.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Seamus Power",
+"pos": "T10",
+"earnings": 73512.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "J.J. Henry",
+"pos": "T10",
+"earnings": 73512.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Tom Hoge",
+"pos": "T10",
+"earnings": 73512.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Jamie Lovemark",
+"pos": "T10",
+"earnings": 73512.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Brendan Steele",
+"pos": "T10",
+"earnings": 73512.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Jonathan Byrd",
+"pos": "T15",
+"earnings": 43830.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Zach Johnson",
+"pos": "T15",
+"earnings": 43830.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Michael Kim",
+"pos": "T15",
+"earnings": 43830.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Andrew Putnam",
+"pos": "T15",
+"earnings": 43830.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Kevin Kisner",
+"pos": "T15",
+"earnings": 43830.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Scott Brown",
+"pos": "T15",
+"earnings": 43830.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Nate Lashley",
+"pos": "T15",
+"earnings": 43830.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Rob Oppenheim",
+"pos": "T15",
+"earnings": 43830.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Chad Campbell",
+"pos": "T19",
+"earnings": 31680.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Matt Jones",
+"pos": "T19",
+"earnings": 31680.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Retief Goosen",
+"pos": "T19",
+"earnings": 31680.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Tyrone Van Aswegen",
+"pos": "T19",
+"earnings": 31680.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Justin Rose",
+"pos": "T19",
+"earnings": 31680.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Henrik Stenson",
+"pos": "T19",
+"earnings": 31680.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Lucas Glover",
+"pos": "T22",
+"earnings": 23088.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Chez Reavie",
+"pos": "T22",
+"earnings": 23088.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Graeme McDowell",
+"pos": "T22",
+"earnings": 23088.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Ian Poulter",
+"pos": "T22",
+"earnings": 23088.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Andrew Yun",
+"pos": "T22",
+"earnings": 23088.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Whee Kim",
+"pos": "T22",
+"earnings": 23088.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Joel Dahmen",
+"pos": "T25",
+"earnings": 17592.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Denny McCarthy",
+"pos": "T25",
+"earnings": 17592.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Sean O'Hair",
+"pos": "T25",
+"earnings": 17592.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Jimmy Walker",
+"pos": "T25",
+"earnings": 17592.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Richy Werenski",
+"pos": "T25",
+"earnings": 17592.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Nicholas Lindheim",
+"pos": "T25",
+"earnings": 17592.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Padraig Harrington",
+"pos": "T28",
+"earnings": 16200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Shane Lowry",
+"pos": "T28",
+"earnings": 16200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Matt Kuchar",
+"pos": "T28",
+"earnings": 16200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Bubba Watson",
+"pos": "T28",
+"earnings": 16200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Chris Stroud",
+"pos": "T28",
+"earnings": 16200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Brian Stuard",
+"pos": "T28",
+"earnings": 16200.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Alex Cejka",
+"pos": "T31",
+"earnings": 15336.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Ben Crane",
+"pos": "T31",
+"earnings": 15336.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Trey Mullinax",
+"pos": "T31",
+"earnings": 15336.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Jonathan Randolph",
+"pos": "T31",
+"earnings": 15336.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Nick Watney",
+"pos": "T31",
+"earnings": 15336.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Charley Hoffman",
+"pos": "T31",
+"earnings": 15336.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Jason Day",
+"pos": "T34",
+"earnings": 14616.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Ryan Ruffels",
+"pos": "T34",
+"earnings": 14616.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Cody Gribble",
+"pos": "T34",
+"earnings": 14616.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "John Peterson",
+"pos": "T34",
+"earnings": 14616.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "John Huh",
+"pos": "36",
+"earnings": 14184.0,
+"status": "STATUS_FINISH"
+},
+{
+"name": "Sung Kang",
+"pos": "36",
+"earnings": 14184.0,
+"status": "STATUS_FINISH"
+}
+]
+}
+]
