@@ -1,6 +1,6 @@
 import { log } from './utils/log';
 import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from 'react';
-import { Trophy, Users, DollarSign, Calendar, Settings, MoreHorizontal, Bell, Shield, User, AlertTriangle, Eye, X, Archive, BookOpen } from 'lucide-react';
+import { Trophy, Users, DollarSign, Calendar, Settings, MoreHorizontal, Bell, Shield, User, AlertTriangle, Eye, X, Archive, BookOpen, BarChart3 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 
 // ── Wave 6/7: ?reset=1 cache flush ────────────────────────────────────────
@@ -51,6 +51,7 @@ const LazyAdminView        = React.lazy(() => import('./pages/AdminView').then(m
 const LazyTransactionsView = React.lazy(() => import('./pages/TransactionsView').then(m => ({ default: m.TransactionsView })));
 const LazyGuideView = React.lazy(() => import('./pages/GuideView').then(m => ({ default: m.GuideView })));
 const LazySeasonArchiveView = React.lazy(() => import('./pages/SeasonArchiveView').then(m => ({ default: m.SeasonArchiveView })));
+const LazyStatsView = React.lazy(() => import('./pages/StatsView').then(m => ({ default: m.StatsView })));
 
 // Account and Notifications are opened from the More menu and are closed on
 // every load until someone opens them. UserSettingsModal is also the app's only
@@ -128,7 +129,7 @@ const TABS = [
 // valid hash routes all the same — a deep link to #archive, or a reload while
 // it is open, must land back on it instead of silently falling through to
 // Standings — they just do not get a nav slot.
-const EXTRA_TAB_IDS = ['archive'];
+const EXTRA_TAB_IDS = ['archive', 'stats'];
 
 const VALID_TAB_IDS = new Set([...TABS.map(t => t.id), ...EXTRA_TAB_IDS]);
 
@@ -1205,6 +1206,11 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
               <LazySeasonArchiveView />
             </Suspense>
           )}
+          {activeTab === 'stats' && (
+            <Suspense fallback={<LazyFallback />}>
+              <LazyStatsView />
+            </Suspense>
+          )}
           {activeTab === 'admin' && isCommissioner && (
             <Suspense fallback={<LazyFallback />}>
               <LazyAdminView
@@ -1392,7 +1398,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
                 minHeight: 48,
                 background: 'transparent',
                 borderRadius: 6,
-                color: (showMoreMenu || activeTab === 'archive' || activeTab === 'guide') ? white(0.98) : white(0.55),
+                color: (showMoreMenu || activeTab === 'archive' || activeTab === 'stats' || activeTab === 'guide') ? white(0.98) : white(0.55),
                 cursor: 'pointer',
                 transition: 'color 0.18s',
               }}
@@ -1495,6 +1501,17 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
             >
               <Archive style={{ width: 18, height: 18, opacity: 0.85 }} />
               <span>Season archive</span>
+            </button>
+
+            {/* League history — champions, manager records, any season since
+                2013. Read-only, like the archive, so open to guests too. */}
+            <button
+              role="menuitem"
+              onClick={() => { setShowMoreMenu(false); setActiveTab('stats'); }}
+              style={{ ...MORE_MENU_ITEM_STYLE, color: activeTab === 'stats' ? colors.textGold : MORE_MENU_ITEM_STYLE.color }}
+            >
+              <BarChart3 style={{ width: 18, height: 18, opacity: 0.85 }} />
+              <span>League history</span>
             </button>
 
             {/* Admin — the commish panel, and the only way into commish mode.

@@ -4,6 +4,7 @@
 // under a key the stats section never reads, or a rebuild drifting away from
 // the league's own published totals.
 import { readFileSync, readdirSync } from 'node:fs';
+import { managerTable, seasonStandings, eventWinner } from '../api/_historyStats.js';
 import { buildFieldDocs, buildRecordsDocs, buildLeagueDocs, buildSeasonDocs, MANAGERS, HISTORY_COLLECTIONS, HISTORY_DOC_LIMIT, eventKey, lineKey } from '../api/_history.js';
 
 let pass = 0, fail = 0;
@@ -100,6 +101,20 @@ const hasUndefined = v => v === undefined || (v && typeof v === 'object' && Obje
 const manual = JSON.parse(readFileSync(new URL('./history/manual-results.json', import.meta.url), 'utf8'));
 const fd = buildFieldDocs({ season: 2018, events: manual.map(m => ({ id: m.espnEventId, name: m.name, field: m.field })) });
 check('hand-sourced field docs contain no undefined', fd.length === manual.length && !fd.some(d => hasUndefined(d.data)));
+// ── the Stats page's arithmetic ──────────────────────────────────────────────
+const recDocs = rb.records.map(r => r.data), swDocs = rb.swings.map(w => w.data);
+const mt = managerTable(recDocs, swDocs);
+const titlesOf = n => mt.find(m => m.manager === n).titles.join(',');
+check('titles: Michael 2011,2014,2019,2024,2026', titlesOf('Michael Hershfield') === '2011,2014,2019,2024,2026');
+check('titles: Josh 2012,2013,2020,2021', titlesOf('Josh Fano') === '2012,2013,2020,2021');
+check('titles: TJ 2016,2022,2025', titlesOf('TJ Crawforth') === '2016,2022,2025');
+check('titles: Aaron 2015,2023', titlesOf('Aaron Jensen') === '2015,2023');
+check('titles: Dave 2017,2018', titlesOf('Dave Lutz') === '2017,2018');
+check('every season has exactly one champion across managers', mt.reduce((n, m) => n + m.titleCount, 0) === 16);
+check('manager table is ranked by titles', mt.every((m, i) => i === 0 || mt[i - 1].titleCount >= m.titleCount));
+check('2025 standings: TJ first', seasonStandings(swDocs, 2025)[0].manager === 'TJ Crawforth');
+const ev25 = buildSeasonDocs(JSON.parse(readFileSync(new URL('2025.json', dir), 'utf8'))).events[0].data;
+check('eventWinner picks the biggest team total', eventWinner(ev25).total === Math.max(...ev25.teams.map(t => t.total ?? 0)));
 check('collection names are history_-prefixed (isolated from live data)', Object.values(HISTORY_COLLECTIONS).every(c => c.startsWith('history_')));
 
 console.log(`\n${pass} passed, ${fail} failed`);
