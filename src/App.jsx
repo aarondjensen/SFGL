@@ -1213,6 +1213,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
                 settings={settings}
                 setSettings={updateSettings}
                 isCommissioner={isCommissioner}
+                loggedInTeamId={loggedInTeamId}
               />
             </Suspense>
           )}

@@ -1368,9 +1368,10 @@ export const settingsApi = {
 // document per bet, shaped for api/_money.js:
 //
 //   { season, title, result: 'pending'|'for'|'against'|'push',
-//     for: [{teamId, stake}], against: [{teamId, stake}], createdAt }
+//     for: [{teamId, stake}], against: [{teamId, stake}], createdAt, createdBy }
 //
-// Commish-write, everyone reads (firestore.rules). Sorted in JS — ordering by
+// Everyone reads. A manager may add a bet as their own team (`createdBy`) and
+// withdraw it while open; only the commish settles (firestore.rules). Sorted in JS — ordering by
 // createdAt in the query would silently drop any bet imported without one.
 export const sideBetsApi = {
   subscribe(callback) {

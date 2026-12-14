@@ -66,4 +66,16 @@ test('api/_money.js stays importable by the serverless functions (no src/ import
   assert.ok(!/from\s+['"]\.\.\/src/.test(readFileSync('api/_money.js', 'utf8')));
 });
 
+test('the bet fields the app writes are exactly the ones side_bets create allows', () => {
+  const rules = readFileSync('firestore.rules', 'utf8');
+  const allowed = rules.match(/hasOnly\(\s*\[([^\]]+)\]/g)
+    .map(m => m.match(/'(\w+)'/g).map(x => x.slice(1, -1)))
+    .find(a => a.includes('against'));
+  const sheet = readFileSync('src/pages/MoneyView.jsx', 'utf8');
+  const written = ['season', 'title', 'result', 'for', 'against', 'createdBy'];
+  written.forEach(k => assert.ok(allowed.includes(k), `rules reject field ${k}`));
+  assert.ok(allowed.includes('createdAt'), 'sideBetsApi.add stamps createdAt');
+  assert.ok(sheet.includes('createdBy: loggedInTeamId'), 'MoneyView must stamp createdBy');
+});
+
 console.log(`\n${passed} passed`);

@@ -157,8 +157,10 @@ const Ledger = ({ ledger, settings, isCommissioner, setSettings }) => {
 const sideText = (side, nameOf) =>
   (side || []).map(p => `${nameOf(p.teamId)} ${fmt(p.stake)}`).join(', ') || '—';
 
-const BetRow = ({ bet, nameOf, isCommissioner, onSettle, onDelete }) => {
+const BetRow = ({ bet, nameOf, isCommissioner, loggedInTeamId, onSettle, onDelete }) => {
   const open = !bet.result || bet.result === 'pending';
+  // A proposer may withdraw their own bet while it is open (firestore.rules agrees).
+  const canDelete = isCommissioner || (open && !!loggedInTeamId && bet.createdBy === loggedInTeamId);
   const net = settleBet(bet);
   return (
     <div style={{ ...theme.card, padding: '10px 14px', marginBottom: 6 }}>
@@ -175,9 +177,9 @@ const BetRow = ({ bet, nameOf, isCommissioner, onSettle, onDelete }) => {
             : Object.entries(net).map(([id, n]) => `${nameOf(id)} ${fmt(n, { sign: true })}`).join(' · ')}
         </div>
       )}
-      {isCommissioner && (
+      {(isCommissioner || canDelete) && (
         <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {['for', 'against', 'push'].map(r => (
+          {isCommissioner && ['for', 'against', 'push'].map(r => (
             <button
               key={r}
               onClick={() => onSettle(bet, bet.result === r ? 'pending' : r)}
@@ -188,21 +190,22 @@ const BetRow = ({ bet, nameOf, isCommissioner, onSettle, onDelete }) => {
               }}
             >{r === 'push' ? 'Push' : r === 'for' ? 'For won' : 'Against won'}</button>
           ))}
-          <button
+          {canDelete && <button
             onClick={() => onDelete(bet)}
             style={{ ...theme.btnSecondary, padding: '3px 10px', fontSize: fontSize.xs, letterSpacing: '0.5px', color: colors.danger, marginLeft: 'auto' }}
-          >Delete</button>
+          >{isCommissioner ? 'Delete' : 'Withdraw'}</button>}
         </div>
       )}
     </div>
   );
 };
 
-const AddBetSheet = ({ teams, onClose, onSave }) => {
+const AddBetSheet = ({ teams, onClose, onSave, loggedInTeamId, isCommissioner }) => {
   const [title, setTitle] = useState('');
   const [stake, setStake] = useState(10);
   // teamId -> { side: 'for'|'against', stake: string } ; absent = not in the bet
-  const [entries, setEntries] = useState({});
+  // A manager's own team starts on the For side; the commish starts blank.
+  const [entries, setEntries] = useState(() => (!isCommissioner && loggedInTeamId ? { [loggedInTeamId]: { side: 'for', stake: '' } } : {}));
   const [saving, setSaving] = useState(false);
 
   const setSide = (id, side) => setEntries(prev => {
@@ -217,13 +220,15 @@ const AddBetSheet = ({ teams, onClose, onSave }) => {
     .map(([teamId, e]) => ({ teamId, stake: Number(e.stake) || Number(stake) || 0 }));
   const forSide = build('for');
   const againstSide = build('against');
-  const valid = title.trim() && forSide.length && againstSide.length
+  // Managers may only propose bets they are in, so nobody can stake a third party.
+  const inBet = isCommissioner || !!entries[loggedInTeamId];
+  const valid = title.trim() && inBet && forSide.length && againstSide.length
     && [...forSide, ...againstSide].every(p => p.stake > 0);
 
   const save = async () => {
     setSaving(true);
     try {
-      await onSave({ season: SEASON, title: title.trim(), result: 'pending', for: forSide, against: againstSide });
+      await onSave({ season: SEASON, title: title.trim(), result: 'pending', for: forSide, against: againstSide, createdBy: loggedInTeamId || null });
       onClose();
     } finally { setSaving(false); }
   };
@@ -268,7 +273,7 @@ const AddBetSheet = ({ teams, onClose, onSave }) => {
           );
         })}
         <div style={{ fontFamily: fonts.sans, fontSize: fontSize.xs, color: colors.textMuted }}>
-          Losers each pay their stake; the winners split that pot in proportion to their stakes.
+          {!isCommissioner && 'Your team has to be in the bet. '}Losers each pay their stake; the winners split that pot in proportion to their stakes.
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button style={{ ...theme.btnSecondary, flex: 1 }} onClick={onClose}>Cancel</button>
@@ -281,7 +286,7 @@ const AddBetSheet = ({ teams, onClose, onSave }) => {
   );
 };
 
-const BetsTab = ({ bets, teams, isCommissioner }) => {
+const BetsTab = ({ bets, teams, isCommissioner, loggedInTeamId }) => {
   const dialog = useDialog();
   const [adding, setAdding] = useState(false);
   const nameOf = (id) => teams.find(t => (t.id || t.name) === id)?.name || id;
@@ -305,7 +310,7 @@ const BetsTab = ({ bets, teams, isCommissioner }) => {
 
   return (
     <div>
-      {isCommissioner && (
+      {(isCommissioner || loggedInTeamId) && (
         <button style={{ ...theme.btnPrimary, width: '100%', marginBottom: 10 }} onClick={() => setAdding(true)}>
           + Add bet
         </button>
@@ -315,13 +320,15 @@ const BetsTab = ({ bets, teams, isCommissioner }) => {
         <div key={season} style={{ marginBottom: 14 }}>
           <div style={{ ...label, marginBottom: 6 }}>{season}</div>
           {list.map(b => (
-            <BetRow key={b.id} bet={b} nameOf={nameOf} isCommissioner={isCommissioner} onSettle={onSettle} onDelete={onDelete} />
+            <BetRow key={b.id} bet={b} nameOf={nameOf} isCommissioner={isCommissioner} loggedInTeamId={loggedInTeamId} onSettle={onSettle} onDelete={onDelete} />
           ))}
         </div>
       ))}
       {adding && (
         <AddBetSheet
           teams={teams}
+          loggedInTeamId={loggedInTeamId}
+          isCommissioner={isCommissioner}
           onClose={() => setAdding(false)}
           onSave={guard((bet) => sideBetsApi.add(bet))}
         />
@@ -331,7 +338,7 @@ const BetsTab = ({ bets, teams, isCommissioner }) => {
 };
 
 // ── View ────────────────────────────────────────────────────────────────────
-export const MoneyView = ({ teams, tournaments, transactions, settings, setSettings, isCommissioner }) => {
+export const MoneyView = ({ teams, tournaments, transactions, settings, setSettings, isCommissioner, loggedInTeamId }) => {
   const [tab, setTab] = useState('ledger');
   const [bets, setBets] = useState([]);
 
@@ -351,7 +358,7 @@ export const MoneyView = ({ teams, tournaments, transactions, settings, setSetti
       </div>
       {tab === 'ledger'
         ? <Ledger ledger={ledger} settings={settings} isCommissioner={isCommissioner} setSettings={setSettings} />
-        : <BetsTab bets={bets} teams={teams} isCommissioner={isCommissioner} />}
+        : <BetsTab bets={bets} teams={teams} isCommissioner={isCommissioner} loggedInTeamId={loggedInTeamId} />}
     </div>
   );
 };

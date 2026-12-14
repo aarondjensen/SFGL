@@ -319,8 +319,26 @@ service cloud.firestore {
     match /league_settings/{doc} { allow read: if signedIn(); allow write: if isCommish(); }
 
     // The betting board. Everyone reads (guests included — it is the league's
-    // own scoreboard); only the commissioner records and settles bets.
-    match /side_bets/{doc} { allow read: if signedIn(); allow write: if isCommish(); }
+    // own scoreboard).
+    //
+    //   create  a manager may propose a bet, but only as a team they own
+    //           (createdBy), only unsettled — so nobody can file a bet that is
+    //           already "won" — and only with the fields the app writes.
+    //   update  commissioner only. Settling is the part that moves money, so it
+    //           is not self-reported by the people with a stake in it.
+    //   delete  the commissioner, or the proposer while the bet is still open.
+    match /side_bets/{doc} {
+      allow read: if signedIn();
+      allow create: if isCommish()
+                    || (ownsTeam(request.resource.data.get('createdBy', null))
+                        && request.resource.data.result == 'pending'
+                        && request.resource.data.keys().hasOnly(
+                             ['season', 'title', 'result', 'for', 'against', 'createdAt', 'createdBy']));
+      allow update: if isCommish();
+      allow delete: if isCommish()
+                    || (ownsTeam(resource.data.get('createdBy', null))
+                        && resource.data.get('result', 'pending') == 'pending');
+    }
 
     // ── The draft ───────────────────────────────────────────────────────────
     // draft_state/{season} is league configuration — the round counts, the
