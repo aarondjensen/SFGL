@@ -577,7 +577,13 @@ export const SeasonRolloverPanel = ({
             roster={rosters[tagTeam.id || tagTeam.name] || []}
             season={NEXT_SEASON}
             onSave={async (keepers) => {
-              await updateTeams(teams.map(t => ((t.id || t.name) === (tagTeam.id || tagTeam.name)
+              // A function, not teams.map(...): this runs while managers are
+              // tagging their own keepers, and updateTeams persists every team
+              // that differs from the freshest copy — so a render-time array
+              // would write a stale copy of a team back over a tag that landed
+              // a moment ago. scripts/test-write-safety.mjs guards it.
+              const id = tagTeam.id || tagTeam.name;
+              await updateTeams(prev => prev.map(t => ((t.id || t.name) === id
                 ? { ...t, keepers: { ...keepers, season: NEXT_SEASON, taggedAt: new Date().toISOString() } }
                 : t)));
             }}

@@ -25,6 +25,8 @@ const MANAGER_WRITERS = [
   'src/pages/RostersView.jsx',
   'src/pages/AddDropPlayerModal.jsx',
   'src/components/UserSettingsModal.jsx',
+  // The commissioner's keeper Tag button runs while managers tag their own.
+  'src/pages/admin/SeasonRolloverPanel.jsx',
 ];
 for (const f of MANAGER_WRITERS) {
   test(`${f} builds team updates from the live base, not a closure`, () => {
