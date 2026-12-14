@@ -1,6 +1,6 @@
 import { log } from './utils/log';
 import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from 'react';
-import { Trophy, Users, DollarSign, Calendar, Settings, MoreHorizontal, Bell, Shield, User, AlertTriangle, Eye, X, Archive, BookOpen, BarChart3 } from 'lucide-react';
+import { Trophy, Users, DollarSign, Calendar, Settings, MoreHorizontal, Bell, Shield, User, AlertTriangle, Eye, X, Archive, BarChart3 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 
 // ── Wave 6/7: ?reset=1 cache flush ────────────────────────────────────────
@@ -49,7 +49,6 @@ import { TournamentsView }  from './pages/TournamentsView';
 // lines of JS from the initial bundle.
 const LazyAdminView        = React.lazy(() => import('./pages/AdminView').then(m => ({ default: m.AdminView })));
 const LazyTransactionsView = React.lazy(() => import('./pages/TransactionsView').then(m => ({ default: m.TransactionsView })));
-const LazyGuideView = React.lazy(() => import('./pages/GuideView').then(m => ({ default: m.GuideView })));
 const LazySeasonArchiveView = React.lazy(() => import('./pages/SeasonArchiveView').then(m => ({ default: m.SeasonArchiveView })));
 const LazyStatsView = React.lazy(() => import('./pages/StatsView').then(m => ({ default: m.StatsView })));
 
@@ -117,8 +116,6 @@ const TABS = [
   { id: 'transactions', label: 'Transactions', Icon: DollarSign },
   { id: 'tournaments',  label: 'Tournaments',  Icon: Calendar   },
   { id: 'admin',        label: 'Commish',      Icon: Settings   },
-  // Reached from More, like admin and archive; `hidden` keeps it out of the bar.
-  { id: 'guide',        label: 'How it works', Icon: BookOpen, hidden: true },
 ];
 
 // Valid tab IDs as a Set — used to validate URL hash values before applying
@@ -1196,11 +1193,6 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
               onFocusChange={onTournamentFocusChange}
             />
           )}
-          {activeTab === 'guide' && (
-            <Suspense fallback={<LazyFallback />}>
-              <LazyGuideView settings={settings} />
-            </Suspense>
-          )}
           {activeTab === 'archive' && (
             <Suspense fallback={<LazyFallback />}>
               <LazySeasonArchiveView />
@@ -1398,7 +1390,7 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
                 minHeight: 48,
                 background: 'transparent',
                 borderRadius: 6,
-                color: (showMoreMenu || activeTab === 'archive' || activeTab === 'stats' || activeTab === 'guide') ? white(0.98) : white(0.55),
+                color: (showMoreMenu || activeTab === 'archive' || activeTab === 'stats') ? white(0.98) : white(0.55),
                 cursor: 'pointer',
                 transition: 'color 0.18s',
               }}
@@ -1481,15 +1473,6 @@ const FantasyGolfLeague = ({ authUser, isCommissionerClaim, isGuest = false }) =
               <span>Notifications</span>
             </button>
             )}
-
-            <button
-              role="menuitem"
-              onClick={() => { setShowMoreMenu(false); setActiveTab('guide'); }}
-              style={{ ...MORE_MENU_ITEM_STYLE, color: activeTab === 'guide' ? colors.textGold : MORE_MENU_ITEM_STYLE.color }}
-            >
-              <BookOpen style={{ width: 18, height: 18, opacity: 0.85 }} />
-              <span>How it works</span>
-            </button>
 
             {/* Season archive — finished seasons, read-only. Open to guests as
                 well as managers: it is history, it writes nothing, and looking
