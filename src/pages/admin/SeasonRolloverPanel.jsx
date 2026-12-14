@@ -622,15 +622,10 @@ export const SeasonRolloverPanel = ({
           </li>
           <li>
             Bump <code>SEASON</code> to {NEXT_SEASON} in <code>api/_league.js</code> and
-            deploy. It is a build-time constant — <code>vite.config.ts</code> substitutes it
-            into the page title — and it keys the results-fetch URL, so it moves LAST,
-            once nothing is left to process for {SEASON}.
-          </li>
-          <li>
-            Regenerate the app icon with <code>python3 scripts/generate-season-icons.py</code>{' '}
-            (the year is baked into the PNGs, so it does not follow <code>SEASON</code>) and
-            deploy it in the same change. <code>scripts/test-hardening.mjs</code> fails if the
-            two disagree.
+            deploy. It is a build-time constant — <code>vite.config.ts</code> stamps it into
+            the page title, the share title and the app icon — and it keys the results-fetch
+            URL, so it moves LAST, once nothing is left to process for {SEASON}. That one
+            change is all the year needs; there is nothing else to regenerate.
           </li>
           <li>
             Re-run the OWGR sync from Data Sync so the new season&apos;s world rankings

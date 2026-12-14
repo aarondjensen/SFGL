@@ -14,7 +14,7 @@
 //   node scripts/test-hardening.mjs
 // ============================================================================
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 
 let passed = 0;
 const t = async (name, fn) => { await fn(); passed++; console.log(`  ok  ${name}`); };
@@ -28,13 +28,39 @@ await t('static assets carry no hardcoded year', () => {
   }
 });
 
-await t('app icon year matches SEASON', () => {
-  // The year is baked into the icon PNGs, so unlike the page title it can't
-  // follow SEASON at build time. generate-season-icons.py stamps it into the
-  // SVG <title>; bumping SEASON without re-running it fails here.
+await t('the app icon is built from SEASON, so it cannot go stale', async () => {
+  // The year used to be baked into committed PNGs and a hand-run Python script
+  // had to be remembered on rollover day. scripts/season-icons.mjs now builds
+  // the icon from SEASON at build time (the sfgl-season-icons plugin), exactly
+  // as the page title is. This asserts the three things that would quietly
+  // bring the old failure back.
   const season = /export const SEASON = (\d{4});/.exec(read('api/_league.js'))[1];
-  const iconYear = /<title>SFGL (\d{4})<\/title>/.exec(read('public/favicon/favicon.svg'))?.[1];
-  assert.equal(iconYear, season, `icon says ${iconYear}, SEASON is ${season} — run scripts/generate-season-icons.py ${season}`);
+  const { buildSeasonIcons } = await import('./season-icons.mjs');
+
+  // 1. What the build emits says the current year.
+  const icons = buildSeasonIcons(Number(season));
+  assert.equal(/<title>SFGL (\d{4})<\/title>/.exec(icons['favicon/favicon.svg'])?.[1], season);
+  // 2. It really is year-dependent, not a constant that happens to match today.
+  assert.notEqual(icons['favicon/favicon.svg'], buildSeasonIcons(Number(season) + 1)['favicon/favicon.svg']);
+  // 3. Every file the page and manifest reference exists and is the right type.
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  for (const f of ['favicon-96x96.png', 'apple-touch-icon.png', 'web-app-manifest-192x192.png', 'web-app-manifest-512x512.png']) {
+    assert.ok(icons[`favicon/${f}`].subarray(0, 4).equals(PNG), `${f} is not a PNG`);
+  }
+  assert.equal(icons['favicon/favicon.ico'].readUInt16LE(4), 3, 'ico should carry 16, 32 and 48');
+  for (const ref of read('index.html').match(/\/favicon\/[\w.-]+/g)) {
+    if (ref.endsWith('site.webmanifest')) continue;
+    assert.ok(icons[ref.slice(1)], `index.html references ${ref}, which the build does not emit`);
+  }
+  for (const { src } of JSON.parse(read('public/favicon/site.webmanifest')).icons) {
+    assert.ok(icons[src.slice(1)], `the manifest references ${src}, which the build does not emit`);
+  }
+  // 4. Nothing committed under public/ may shadow them: Vite copies public/
+  //    after the bundle, so a stale year-stamped file there would win.
+  const shadows = Object.keys(icons).filter(k => existsSync(`public/${k}`));
+  assert.deepEqual(shadows, [], 'committed files shadow the generated icons');
+  // 5. The plugin is actually wired in.
+  assert.ok(/sfgl-season-icons/.test(read('vite.config.ts')) && /buildSeasonIcons\(SEASON\)/.test(read('vite.config.ts')));
 });
 
 await t('manifest icons declare any and maskable separately', () => {
