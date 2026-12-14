@@ -259,13 +259,13 @@ service cloud.firestore {
     }
 
     // ── Players ─────────────────────────────────────────────────────────────
-    // Commissioner-owned in spirit: world ranks, LIV status and career stats
+    // Commissioner-owned in spirit: world ranks and career stats
     // all come from the OWGR/PGAT syncs.
     //
     // But App.jsx resolves missing headshots for ANY signed-in user and writes
     // the ids back (playersApi.upsertMany with {name, espnId, pgaId}), so a
     // manager needs a narrow write here. Restricted to those id fields: a
-    // manager cannot alter a world rank, a LIV flag or career earnings.
+    // manager cannot alter a world rank or career earnings.
     function headshotIdFields() {
       return ['name', 'espn_id', 'pga_id'];
     }

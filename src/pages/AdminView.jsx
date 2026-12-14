@@ -4,14 +4,12 @@ import { resolveTournamentStart, isTournamentWeekOver, getETNow } from '../utils
 import { computeSwingAward } from '../utils/swingAward';
 import { buildEffectiveRoster } from '../utils/sharedHelpers';
 import { sfglDataApi } from '../api/firebase';
-import { NameSet } from '../../api/_playerNames.js';
 import { NEXT_SEASON } from '../../api/_league.js';
 import { DRAFT_STATUS, KEEPER_SLOTS, pickLabel } from '../../api/_draft.js';
 import { useDraft } from '../hooks/useDraft';
 
 // Panel imports — each becomes a drillable section in the new architecture.
 import { DataSyncPanel } from './admin/DataSyncPanel';
-import { LivIneligiblePanel } from './admin/LivIneligiblePanel';
 import { ManagerAccountsPanel } from './admin/ManagerAccountsPanel';
 import { MergePlayersPanel } from './admin/MergePlayersPanel';
 import { NameAuditPanel } from './admin/NameAuditPanel';
@@ -285,26 +283,6 @@ export const AdminView = ({
     return items;
   }, [rankingsLastUpdated, settings?.pgatStatsLastSynced]);
 
-  // 8. LIV-flagged players still on rosters
-  const livOnRosters = useMemo(() => {
-    // Matched by player identity rather than lowercased string equality. A
-    // roster entry spelled differently from the flagged player doc — the
-    // 'Byeong Hun An' / 'Byeong-Hun An' shape — used to slip past this check
-    // entirely, leaving an ineligible player sitting on a roster with no
-    // warning anywhere.
-    const livNames = new NameSet((allPlayers || []).filter(p => p.isLiv).map(p => p.name));
-    if (livNames.size === 0) return [];
-    const offenders = [];
-    (teams || []).forEach(team => {
-      (team.roster || []).forEach(p => {
-        if (p?.name && livNames.has(p.name)) {
-          offenders.push({ team: team.name, player: p.name });
-        }
-      });
-    });
-    return offenders;
-  }, [teams, allPlayers]);
-
   // 9. Player names our data sources didn't recognise.
   //
   // Written by the weekly field check (api/cron.js -> writeNameAudit) and by
@@ -416,13 +394,6 @@ export const AdminView = ({
       jump: 'name_audit',
     });
   }
-  if (livOnRosters.length > 0) {
-    alerts.push({
-      level: 'warn',
-      text: `${livOnRosters.length} LIV-flagged player${livOnRosters.length === 1 ? '' : 's'} on rosters`,
-      jump: 'liv_flag',
-    });
-  }
   if (incompleteScheduleRows > 0) {
     alerts.push({
       level: 'warn',
@@ -482,15 +453,6 @@ export const AdminView = ({
             : 'OWGR, PGAT stats, headshots',
           badge: dataSyncAlerts.length > 0
             ? { count: dataSyncAlerts.length, level: 'info' }
-            : null,
-        },
-        {
-          id: 'liv_flag', icon: '🚫', label: 'LIV Ineligible',
-          desc: livOnRosters.length > 0
-            ? `${livOnRosters.length} on rosters`
-            : 'Flag LIV-eligible players',
-          badge: livOnRosters.length > 0
-            ? { count: livOnRosters.length, level: 'warn' }
             : null,
         },
         {
@@ -589,13 +551,6 @@ export const AdminView = ({
               transactions={transactions}
               setTransactions={setTransactions}
             />
-          </>
-        );
-      case 'liv_flag':
-        return (
-          <>
-            <BackBar label="LIV Ineligible Players" onBack={back} />
-            <LivIneligiblePanel allPlayers={allPlayers} setAllPlayers={setAllPlayers} settings={settings} setSettings={setSettings} />
           </>
         );
       case 'name_audit':

@@ -17,8 +17,7 @@
 // The one-time "Repair Transaction Fees" tool was removed once the underlying
 // 'fa' vs 'free agent' fee-type mismatch was fixed at the source.
 //
-// LIV roster sync lives in LivIneligiblePanel; the one-shot Static Aliases
-// migration was removed (Merge Players handles new aliases going forward).
+// The one-shot Static Aliases migration was removed (Merge Players handles new aliases going forward).
 // ============================================================================
 
 import React from 'react';
@@ -226,7 +225,6 @@ export const DataSyncPanel = ({
         next.push({
           name: trimmedName,
           espnId: record.espnId ?? null,
-          isLiv: false,
         });
       }
       setAllPlayers(next);

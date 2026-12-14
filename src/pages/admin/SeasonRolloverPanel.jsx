@@ -199,6 +199,44 @@ export const SeasonRolloverPanel = ({
     dialog.showToast(`✓ ${label}`, 'success');
   });
 
+  // ── 5b · Restart ──────────────────────────────────────────────────────────
+  //
+  // The way out when a draft goes wrong in a way undoing single picks cannot
+  // fix — a wrong order discovered at pick 20, a pool problem, a bug.
+  //
+  // The status goes back to `keepers` FIRST. firestore.rules lets a manager
+  // create a pick only while the status is `drafting`, so flipping it is what
+  // stops anyone landing a pick mid-wipe; clearing the picks first would leave
+  // the draft open while its board is being deleted underneath it. It also
+  // unlocks step 3, so the order, round counts and limited rounds can be
+  // corrected before the draft is started again.
+  //
+  // Order, rounds, trades and keeper tags are all KEPT — they are inputs to
+  // the draft, not results of it, and the commissioner can still edit any of
+  // them. Only the picks are results.
+  //
+  // If the wipe fails part-way the status is already back and the leftover
+  // picks keep this button visible, so retrying is the same click.
+  const handleRestart = () => run('restart', async () => {
+    if (status === DRAFT_STATUS.COMPLETE) {
+      throw new Error('The rollover has already been applied — rosters are rewritten. Restore from the archive instead.');
+    }
+    const ok = await dialog.showConfirm(
+      'Restart the draft?',
+      `All ${picksMade} pick${picksMade === 1 ? '' : 's'} made so far are deleted and the draft goes back to ` +
+      'keeper tagging. The draft order, round counts, pick trades and keeper tags are kept, and ' +
+      'you can edit the order again before starting.',
+      { type: 'danger', confirmText: 'Restart draft' },
+    );
+    if (!ok) return;
+    await draftApi.set(NEXT_SEASON, {
+      status: DRAFT_STATUS.KEEPERS,
+      restartedAt: new Date().toISOString(),
+    });
+    const cleared = await draftApi.clearPicks(NEXT_SEASON);
+    dialog.showToast(`✓ Draft restarted — ${cleared} pick${cleared === 1 ? '' : 's'} cleared`, 'success');
+  });
+
   // ── 6 · Apply ─────────────────────────────────────────────────────────────
   //
   // Built in full BEFORE anything is written. rolloverRoster throws on an
@@ -501,6 +539,22 @@ export const SeasonRolloverPanel = ({
             Open the board
           </button>
         </div>
+        {status !== DRAFT_STATUS.COMPLETE && (status === DRAFT_STATUS.DRAFTING || picksMade > 0) && (
+          <>
+            <button
+              onClick={handleRestart}
+              disabled={busy === 'restart'}
+              className="modal-feel-lift"
+              style={{ ...M.btnDanger, marginTop: 8, ...disabledBtn(busy === 'restart') }}
+            >
+              {busy === 'restart' ? '⏳ Restarting…' : 'Restart the draft'}
+            </button>
+            <div style={{ fontFamily: fonts.sans, fontSize: fontSize.caption, color: colors.textGoldDim, marginTop: 4 }}>
+              Deletes the picks made so far and reopens keeper tagging. Order, trades and
+              keepers are kept. Use Open the board to undo a single pick instead.
+            </div>
+          </>
+        )}
       </div>
 
       {/* ── 6 · Apply ── */}
@@ -562,8 +616,8 @@ export const SeasonRolloverPanel = ({
             two disagree.
           </li>
           <li>
-            Update <code>LIV_GOLF_ROSTER</code> in <code>src/constants/index.js</code> for
-            the new LIV season, then re-run the OWGR sync from Data Sync.
+            Re-run the OWGR sync from Data Sync so the new season&apos;s world rankings
+            drive the draft pool and free-agent lists.
           </li>
         </ol>
       </div>

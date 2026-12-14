@@ -8,12 +8,9 @@ import { getTransactionFee, buildPlayerAttributeIndex, hydratePlayer, buildEffec
 import { playersApi } from '../api/firebase';
 import { sendManagerPush } from '../api/pushSend';
 import { theme, colors, fonts, amber, gold, green, greenMuted, red, white, blueBright, fontSize } from '../theme.js';
-import { LIV_GOLF_ROSTER } from '../constants';
 import { BottomSheet } from '../components/BottomSheet';
 import { activatable } from '../utils/a11y';
 
-// Use shared LIV roster from constants instead of local duplicate
-const LIV_PLAYERS = new Set(LIV_GOLF_ROSTER);
 
 const accentColor   = (waiver) => waiver ? colors.warning              : colors.earningsGreen;
 const accentBg      = (waiver) => waiver ? amber(0.08)      : green(0.08);
@@ -93,7 +90,7 @@ export const AddDropPlayerModal = ({
   useEffect(() => {
     if (!isOpen) return;
     const buildTop = (list) => (list || [])
-      .filter(p => p && !p.isLiv && p.name && typeof p.name === 'string'
+      .filter(p => p && p.name && typeof p.name === 'string'
         && !/^\d+$/.test(p.name.trim()) && p.name.includes(' '))
       .sort((a, b) => (a.worldRank ?? 9999) - (b.worldRank ?? 9999))
       .slice(0, 100);
@@ -122,7 +119,7 @@ export const AddDropPlayerModal = ({
         setSelectedPlayerToAdd(inTop);
       } else if (editingWaiverData.player) {
         playersApi.getByName(editingWaiverData.player).then(p => {
-          if (p) setSelectedPlayerToAdd({ name: p.name, worldRank: p.world_rank, isLiv: p.is_liv });
+          if (p) setSelectedPlayerToAdd({ name: p.name, worldRank: p.world_rank });
         }).catch(() => {});
       }
       if (editingWaiverData.droppedPlayer) {
@@ -241,7 +238,6 @@ export const AddDropPlayerModal = ({
   const playerPool = searchTerm.trim().length >= 2 ? searchResults : topPlayers;
   const availablePlayers = playerPool.filter(p => {
     if (!p.name || typeof p.name !== 'string') return false;
-    if (p.isLiv || LIV_PLAYERS.has(p.name)) return false;
     if (thisTeamPendingClaims.has(normalizePlayerName(p.name))) return false;
     // "Playing in current tourney" toggle — restrict to this week's field
     if (fieldOnly && tournamentField && !tournamentField.has(p.name)) return false;
