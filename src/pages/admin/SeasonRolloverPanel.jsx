@@ -628,8 +628,11 @@ export const SeasonRolloverPanel = ({
             change is all the year needs; there is nothing else to regenerate.
           </li>
           <li>
-            Re-run the OWGR sync from Data Sync so the new season&apos;s world rankings
-            drive the draft pool and free-agent lists.
+            Nothing to do for world rankings — the OWGR sync runs itself every Monday
+            evening and feeds the draft pool and free-agent lists. Glance at Data Sync →
+            Scheduler status before the draft: if &quot;OWGR rankings&quot; says never run or
+            is more than a week old, the cron-job.org schedule is dead, and Sync now
+            there covers you until it is fixed.
           </li>
         </ol>
       </div>
