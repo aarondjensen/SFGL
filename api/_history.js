@@ -182,10 +182,12 @@ export function buildFieldDocs(espn, wanted) {
     docs.push({
       id: fieldKey(season, ev.id),
       data: {
-        season, espnEventId: String(ev.id), name: ev.name, start: ev.start, end: ev.end, purse: ev.purse ?? null,
+        season, espnEventId: String(ev.id), name: ev.name ?? null, start: ev.start ?? null, end: ev.end ?? null, purse: ev.purse ?? null,
+        // Every field coalesced to null: hand-sourced results have no score or
+        // rounds, and Firestore rejects `undefined` (it killed an import batch).
         field: ev.field.map(f => ({
-          id: f.id, name: f.name, pos: f.pos, status: f.status, amateur: f.amateur,
-          earnings: f.earnings, score: f.score, rounds: (f.rounds || []).map(r => r.v),
+          id: f.id ?? null, name: f.name ?? null, pos: f.pos ?? null, status: f.status ?? null, amateur: !!f.amateur,
+          earnings: f.earnings ?? 0, score: f.score ?? null, rounds: (f.rounds || []).map(r => r.v ?? null),
         })),
       },
     });

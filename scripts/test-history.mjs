@@ -4,7 +4,7 @@
 // under a key the stats section never reads, or a rebuild drifting away from
 // the league's own published totals.
 import { readFileSync, readdirSync } from 'node:fs';
-import { buildRecordsDocs, buildLeagueDocs, buildSeasonDocs, MANAGERS, HISTORY_COLLECTIONS, HISTORY_DOC_LIMIT, eventKey, lineKey } from '../api/_history.js';
+import { buildFieldDocs, buildRecordsDocs, buildLeagueDocs, buildSeasonDocs, MANAGERS, HISTORY_COLLECTIONS, HISTORY_DOC_LIMIT, eventKey, lineKey } from '../api/_history.js';
 
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') =>
@@ -94,6 +94,12 @@ for (const w of rb.swings) {
   const built = buildSeasonDocs(JSON.parse(readFileSync(new URL(`${y}.json`, dir), 'utf8'))).seasonDoc.data.standings.find(s => s.managerId === w.data.managerId);
   check(`${y} ${w.data.manager}: rebuild within $130k of published`, built && Math.abs(built.total - w.data.total) <= 130000, `${built?.total} vs ${w.data.total}`);
 }
+// Firestore rejects `undefined` anywhere in a document; a hand-sourced event has
+// no dates, purse, score or rounds, which is exactly how an import batch died.
+const hasUndefined = v => v === undefined || (v && typeof v === 'object' && Object.values(v).some(hasUndefined));
+const manual = JSON.parse(readFileSync(new URL('./history/manual-results.json', import.meta.url), 'utf8'));
+const fd = buildFieldDocs({ season: 2018, events: manual.map(m => ({ id: m.espnEventId, name: m.name, field: m.field })) });
+check('hand-sourced field docs contain no undefined', fd.length === manual.length && !fd.some(d => hasUndefined(d.data)));
 check('collection names are history_-prefixed (isolated from live data)', Object.values(HISTORY_COLLECTIONS).every(c => c.startsWith('history_')));
 
 console.log(`\n${pass} passed, ${fail} failed`);
