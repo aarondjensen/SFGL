@@ -11,6 +11,7 @@ import { namesMatch } from './_playerNames.js';
 import { SEASON } from './_league.js';
 
 import { applyCors } from './_cors.js';
+import { fetchT } from './_fetch.js';
 
 export default async function handler(req, res) {
   applyCors(req, res);
@@ -122,14 +123,14 @@ export default async function handler(req, res) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function fetchPage(url) {
-  const resp = await fetch(url, {
+  const resp = await fetchT(url, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
       'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       'Accept-Language': 'en-US,en;q=0.5',
       'Referer': 'https://www.pgatour.com/',
     },
-  });
+  }, 12000);
   if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching ${url}`);
   return resp.text();
 }

@@ -10,6 +10,7 @@
 // approach captures the full ranking depth automatically.
 
 import { applyCors } from './_cors.js';
+import { fetchT } from './_fetch.js';
 const API_URL = 'https://apiweb.owgr.com/api/owgr/rankings/getRankings';
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
@@ -49,7 +50,7 @@ export default async function handler(req, res) {
 
   try {
     // Step 1: fetch page 1 to discover how many pages exist.
-    const firstResp = await fetch(buildUrl(1), { headers: HEADERS });
+    const firstResp = await fetchT(buildUrl(1), { headers: HEADERS }, 12000);
     if (!firstResp.ok) throw new Error(`OWGR API returned ${firstResp.status} on page 1`);
     const firstData = await firstResp.json();
 
@@ -67,7 +68,7 @@ export default async function handler(req, res) {
       const remainingPageNums = Array.from({ length: pagesToFetch - 1 }, (_, i) => i + 2);
       const results = await Promise.all(
         remainingPageNums.map(async (page) => {
-          const resp = await fetch(buildUrl(page), { headers: HEADERS });
+          const resp = await fetchT(buildUrl(page), { headers: HEADERS }, 12000);
           if (!resp.ok) throw new Error(`OWGR API returned ${resp.status} on page ${page}`);
           return resp.json();
         })

@@ -20,6 +20,8 @@
 // `day` uses JS getDay() convention (0=Sunday .. 6=Saturday) — identical to the
 // cron handler's gate (et.getDay()) AND to cron-job.org's wdays convention, so
 // it maps straight through with no remapping.
+import { fetchT } from './_fetch.js';
+
 const CRONJOB_API_BASE = 'https://api.cron-job.org';
 const CRON_SYNC_TZ     = 'America/New_York';
 const CRON_JOB_ID_ENV  = {
@@ -108,14 +110,14 @@ export async function handleSyncCronSchedule(req, res) {
   // PATCH the job on cron-job.org. Body is a delta — only the schedule changes.
   let resp;
   try {
-    resp = await fetch(`${CRONJOB_API_BASE}/jobs/${jobId}`, {
+    resp = await fetchT(`${CRONJOB_API_BASE}/jobs/${jobId}`, {
       method: 'PATCH',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type':  'application/json',
       },
       body: JSON.stringify({ job: { schedule } }),
-    });
+    }, 10000);
   } catch (err) {
     return res.status(502).json({ error: `Could not reach cron-job.org: ${err.message}` });
   }

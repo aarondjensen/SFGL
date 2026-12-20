@@ -13,6 +13,7 @@ const HEADERS = {
 import { extractNextData, isPgaTourTournament, GOLF_DATA_URL } from './_constants.js';
 import { fetchServiceLive } from './_live.js';
 import { applyCors } from './_cors.js';
+import { fetchT } from './_fetch.js';
 
 export default async function handler(req, res) {
   applyCors(req, res);
@@ -30,7 +31,7 @@ export default async function handler(req, res) {
   if (viaService) return res.status(200).json(viaService);
 
   try {
-    const resp = await fetch('https://www.pgatour.com/leaderboard', { headers: HEADERS });
+    const resp = await fetchT('https://www.pgatour.com/leaderboard', { headers: HEADERS }, 12000);
     if (!resp.ok) return res.status(502).json({ error: `pgatour.com ${resp.status}` });
 
     const html = await resp.text();

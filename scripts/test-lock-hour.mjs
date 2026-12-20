@@ -180,7 +180,7 @@ console.log('\n── capture rules that keep the lock from moving ──');
   // The membership fetch deliberately cache-busts; this one must not, since it
   // now runs on every ping.
   check('capture fetch uses the CDN copy',
-    /No cache-bust here[\s\S]{0,400}?await fetch\(`\$\{baseUrl\}\/api\/field`\);/.test(cron));
+    /No cache-bust here[\s\S]{0,400}?await fetchT\(`\$\{baseUrl\}\/api\/field`, \{\}, \d+\);/.test(cron));
   check('field.js serves the absolute instant',
     readFileSync(new URL('../api/field.js', import.meta.url), 'utf8').includes('firstTeeTimeISO'));
 }

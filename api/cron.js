@@ -28,6 +28,7 @@ import {
   getSegmentForTournament, computeSwingAward, buildEffectiveRoster,
   getSeasonEarningsByTeam, bonusesFor,
 } from './_rules.js';
+import { fetchT } from './_fetch.js';
 
 // ── Firebase Admin init ─────────────────────────────────────────────────────
 
@@ -174,11 +175,11 @@ async function sendEmail(to, subject, html) {
   const apiKey = process.env.BREVO_API_KEY;
   if (!apiKey) { console.warn('[sendEmail] BREVO_API_KEY not set'); return { skipped: true }; }
   const sender = parseSender(process.env.EMAIL_FROM || 'SFGL <league@sfglgolf.com>');
-  const resp = await fetch(BREVO_API, {
+  const resp = await fetchT(BREVO_API, {
     method: 'POST',
     headers: { 'api-key': apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
     body: JSON.stringify({ sender, to: [{ email: to }], subject, htmlContent: html }),
-  });
+  }, 10000);
   const data = await resp.json();
   if (!resp.ok) { console.error('[sendEmail] Brevo error:', data); throw new Error(data.message || 'Email send failed'); }
   return data;
@@ -468,7 +469,7 @@ async function tryCaptureFirstTeeTime() {
     // No cache-bust here, unlike the field-membership fetch below. Tee times
     // are not second-sensitive and this runs on every ping, so the CDN copy
     // (s-maxage=300) is exactly what we want rather than hammering pgatour.com.
-    const resp = await fetch(`${baseUrl}/api/field`);
+    const resp = await fetchT(`${baseUrl}/api/field`, {}, 25000);
     if (!resp.ok) return { status: `field_http_${resp.status}` };
     const fieldData = await resp.json();
 
@@ -1045,7 +1046,7 @@ async function handleProcessResults(res) {
 
   let pgaData;
   try {
-    const pgaResp = await fetch(`${baseUrl}/api/pga-results?${params.toString()}`);
+    const pgaResp = await fetchT(`${baseUrl}/api/pga-results?${params.toString()}`, {}, 20000);
     pgaData = await pgaResp.json();
     if (!pgaResp.ok || !pgaData.players?.length) {
       return res.json({ status: 'no_results', message: pgaData.error || 'No results available yet for ' + tournament.name });
@@ -1770,7 +1771,7 @@ async function handleOwgrRankings(res) {
 
   let owgrData;
   try {
-    const resp = await fetch(`${baseUrl}/api/owgr`);
+    const resp = await fetchT(`${baseUrl}/api/owgr`, {}, 20000);
     if (!resp.ok) {
       return res.status(502).json({ status: 'owgr_fetch_failed', http: resp.status });
     }
@@ -1926,9 +1927,9 @@ async function handleLeadWatch(res) {
     // staleness — a unique query param forces a CDN miss → origin scrape every
     // run, so the leader-set and the score/thru baked into the push reflect the
     // live board, not a snapshot up to 5–10 min old.
-    const resp = await fetch(`${baseUrl}/api/live?fresh=${Date.now()}`, {
+    const resp = await fetchT(`${baseUrl}/api/live?fresh=${Date.now()}`, {
       headers: { 'Cache-Control': 'no-cache' },
-    });
+    }, 15000);
     if (!resp.ok) return res.json({ status: 'live_fetch_failed', http: resp.status });
     liveData = await resp.json();
   } catch (err) {
@@ -2191,7 +2192,7 @@ async function handleNameAudit(res) {
   let fieldPlayers = [];
   let tournamentName = '';
   try {
-    const resp = await fetch(`${baseUrl}/api/field`, { headers: { 'Cache-Control': 'no-cache' } });
+    const resp = await fetchT(`${baseUrl}/api/field`, { headers: { 'Cache-Control': 'no-cache' } }, 25000);
     if (resp.ok) {
       const data = await resp.json();
       fieldPlayers = data?.players || [];
@@ -2239,7 +2240,7 @@ async function handleNameAudit(res) {
 
   // 3. Roster vs the live leaderboard, when an event is under way.
   try {
-    const resp = await fetch(`${baseUrl}/api/live`);
+    const resp = await fetchT(`${baseUrl}/api/live`, {}, 15000);
     if (resp.ok) {
       const data = await resp.json();
       const livePlayers = (data?.players || []).map((p) => p.name).filter(Boolean);
@@ -2332,7 +2333,7 @@ async function handleFieldCheck(res) {
     : 'https://www.sfglgolf.com';
   let fieldData;
   try {
-    const resp = await fetch(`${baseUrl}/api/field`, { headers: { 'Cache-Control': 'no-cache' } });
+    const resp = await fetchT(`${baseUrl}/api/field`, { headers: { 'Cache-Control': 'no-cache' } }, 25000);
     if (!resp.ok) return res.json({ status: 'field_fetch_failed', http: resp.status });
     fieldData = await resp.json();
   } catch (err) {
