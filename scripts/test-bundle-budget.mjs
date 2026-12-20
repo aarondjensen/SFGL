@@ -79,7 +79,7 @@ test('the deferred chunks stayed deferred', () => {
   }
 });
 
-test('first load stays under 265 kB gzipped', () => {
+test('first load stays under 360 kB gzipped', () => {
   // Headroom over the current figure, not a target to grow into. If a genuine
   // feature needs more, move the number deliberately rather than by accident.
   //
@@ -91,7 +91,13 @@ test('first load stays under 265 kB gzipped', () => {
   // cold-starts constantly it pays for itself on the second launch — a
   // deliberate trade, recorded here because this guard is what made it visible
   // at all.
-  assert.ok(gz < 265 * 1024, `first load is ${(gz / 1024).toFixed(1)} kB gzipped`);
+  //
+  // Moved from 265 to 360 on 2026-12-20 for the firebase upgrade (12.11 -> 13.5): first load went from ~257 to
+  // ~344 kB gzipped. About 47 kB of that is re2js, a regex engine Firestore ships since firebase 12.15 (it is
+  // statically imported, so it cannot be tree-shaken away); the rest is SDK growth. 12.14 is the last release
+  // without re2js (~281 kB) but leaves the audit's high-severity findings in place. Taken deliberately for a
+  // supported SDK line; revisit if a later firebase release makes re2js optional.
+  assert.ok(gz < 360 * 1024, `first load is ${(gz / 1024).toFixed(1)} kB gzipped`);
 });
 
 console.log(`${passed} assertions passed${process.exitCode ? ' (with failures)' : ''}\n`);

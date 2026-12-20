@@ -69,6 +69,10 @@ export default defineConfig(({ mode }) => ({
     }),
   ].filter(Boolean),
   build: {
+    // vendor-firebase is one deliberate chunk and is ~715 kB (215 kB gzipped) since firebase 12.15+ added re2js to Firestore (see test-bundle-budget).
+    // Vite's default 500 kB warning would fail CI's warning-free build check on a size we have chosen to accept;
+    // the first-load gzip budget in scripts/test-bundle-budget.mjs is the guard that actually protects phones.
+    chunkSizeWarningLimit: 800,
     rollupOptions: {
       output: {
         // ── Manual chunk splitting ─────────────────────────────────────────
@@ -109,7 +113,11 @@ export default defineConfig(({ mode }) => ({
             if (id.includes('@capacitor')) {
               return 'vendor-capacitor';
             }
-            if (id.includes('/firebase/') || id.includes('@firebase/') || id.includes('/idb/')) {
+            // re2js and tslib are Firestore's own runtime dependencies (re2js arrived with firebase 12.15 for
+            // Firestore's regex support). Left to the generic chunk below they became a second preloaded vendor
+            // chunk on every first paint; they ship with the SDK, so they live in its chunk.
+            if (id.includes('/firebase/') || id.includes('@firebase/') || id.includes('/idb/') ||
+                id.includes('/re2js/') || id.includes('/tslib/')) {
               return 'vendor-firebase';
             }
             if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
