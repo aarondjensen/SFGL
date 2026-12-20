@@ -20,16 +20,16 @@ import { HEADSHOT_OVERRIDES } from '../../api/_headshotOverrides.js';
 // namespace.
 //
 // ── ID NAMESPACES (do not mix these up) ────────────────────────────────────
-//   ESPN athlete ID  -> a.espncdn.com/i/headshots/golf/players/full/{id}.png
-//   PGA TOUR player ID -> pga-tour-res.cloudinary.com/.../headshots_{id}.png
+//   ESPN athlete ID    -> golf-data /api/v1/headshot?id={id}     (redirects to ESPN's CDN)
+//   PGA TOUR player ID -> golf-data /api/v1/headshot?pgaId={id}  (redirects to the PGA Tour CDN)
 // They are unrelated numbering systems. Feeding a PGA Tour ID to ESPN's CDN
 // (which this app did for 134 players) 404s every time.
 
-const ESPN_BASE = 'https://a.espncdn.com/i/headshots/golf/players/full';
-const PGA_BASE  = 'https://pga-tour-res.cloudinary.com/image/upload/c_fill,g_face:center,h_294,w_220';
-
-const espnUrl = (id) => `${ESPN_BASE}/${id}.png`;
-const pgaUrl  = (id) => `${PGA_BASE}/headshots_${id}.png`;
+// Image hosts live in golf-data only: these URLs are golf-data redirects (/api/v1/headshot) to ESPN's and the
+// PGA Tour's image hosts. ?full=1 keeps ESPN's full-size image, exactly what this app rendered before.
+const GOLF_DATA_URL = import.meta.env?.VITE_GOLF_DATA_URL || 'https://golf-data-chi.vercel.app';
+export const espnUrl = (id) => `${GOLF_DATA_URL}/api/v1/headshot?id=${encodeURIComponent(id)}&full=1`;
+const pgaUrl  = (id) => `${GOLF_DATA_URL}/api/v1/headshot?pgaId=${encodeURIComponent(id)}`;
 
 // ── Manual overrides ─────────────────────────────────────────────────────
 // Hard-coded, verified ESPN athlete IDs for names the indexed-event matcher

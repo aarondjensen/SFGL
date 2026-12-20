@@ -25,11 +25,8 @@ import { playersApi, playerRankingsApi, sfglDataApi } from '../../api/firebase';
 import { colors, fonts, white, fontSize } from '../../theme.js';
 import { M, SyncStatusBanner, LastSyncedLine, disabledBtn } from './adminStyles';
 import { useDialog } from '../DialogContext';
+import { espnUrl } from '../../utils/headshotUtils'; // golf-data headshot redirect; the image hosts live only in golf-data
 
-// ESPN headshot base — same URL the rest of the app resolves IDs against
-// (see utils/headshotUtils.js). A numeric ESPN athlete ID becomes:
-//   https://a.espncdn.com/i/headshots/golf/players/full/{id}.png
-const ESPN_HEADSHOT_BASE = 'https://a.espncdn.com/i/headshots/golf/players/full';
 
 // Scheduler health. api/cron.js stamps sfgl_data/cron_status every time an
 // externally-scheduled action runs, so a dead schedule shows up here rather than
@@ -345,7 +342,7 @@ export const DataSyncPanel = ({
               {cleanEspnId ? (
                 <img
                   key={cleanEspnId}
-                  src={`${ESPN_HEADSHOT_BASE}/${cleanEspnId}.png`}
+                  src={espnUrl(cleanEspnId)}
                   alt="ESPN headshot preview"
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   onError={e => { e.currentTarget.style.display = 'none'; }}
