@@ -11,6 +11,7 @@
 
 import { applyCors } from './_cors.js';
 import { fetchT } from './_fetch.js';
+import { fetchServiceOwgr } from './_golfData.js';
 const API_URL = 'https://apiweb.owgr.com/api/owgr/rankings/getRankings';
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
@@ -47,6 +48,10 @@ export default async function handler(req, res) {
   // Cache for 1 hour on Vercel CDN; rankings don't change more often than weekly
   res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=7200');
   if (req.method === 'OPTIONS') return res.status(200).end();
+
+  // Shared golf-data service first (same payload shape); the direct OWGR fetch below is the fallback.
+  const viaService = await fetchServiceOwgr();
+  if (viaService) return res.status(200).json(viaService);
 
   try {
     // Step 1: fetch page 1 to discover how many pages exist.

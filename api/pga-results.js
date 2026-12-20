@@ -7,11 +7,12 @@
 //   3. ?name=The+Players&year=2026  (schedule lookup)
 
 import { extractNextData, nameToSlug } from './_constants.js';
-import { namesMatch } from './_playerNames.js';
+import { reconcileRoundLeaders } from './_roundLeaders.js';
 import { SEASON } from './_league.js';
 
 import { applyCors } from './_cors.js';
 import { fetchT } from './_fetch.js';
+import { fetchServiceResults } from './_golfData.js';
 
 export default async function handler(req, res) {
   applyCors(req, res);
@@ -21,6 +22,13 @@ export default async function handler(req, res) {
   // SEASON, not the wall clock: on Jan 1 the clock moves a year before the
   // league does (SEASON moves last — see CLAUDE.md).
   const resolvedYear = year || String(SEASON);
+
+  // Shared golf-data service first: it runs the same pgatour.com parse and returns the same payload.
+  // Skipped for ?debug=1 (needs the raw page). Any miss falls through to the local parse below, as before.
+  if (debug !== '1' && (directUrl || name)) {
+    const viaService = await fetchServiceResults({ url: directUrl, pgaTourId, name, year: resolvedYear });
+    if (viaService) return res.status(200).json(viaService);
+  }
 
   let pastResultsUrl = null;
 
@@ -164,39 +172,7 @@ async function lookupFromSchedule(name, year) {
 
 // ── Main parse function ───────────────────────────────────────────────────────
 
-/**
- * Merge the two sources of round leaders, one round at a time.
- *
- * `json` is what pgatour.com's own page data names as the leader — editorial,
- * authoritative about WHO, and routinely a single name even when a round was
- * tied. `html` is computed from the score table by equality on the cumulative
- * total, so it gets ties right by construction but depends on a scrape that
- * can break.
- *
- * The rule is deliberately timid: the score-derived set is used only when it
- * CONTAINS everyone the JSON already named. Then the two agree about who led
- * and the scores are merely supplying the co-leaders the JSON dropped, which
- * is the case worth fixing. If the sources name different players, the JSON is
- * kept — a disagreement means one of them is wrong, and paying both would turn
- * a scraping fault into a bonus somebody did not earn.
- *
- * Names are compared with namesMatch, never ===: the two sources are two
- * different renderings of the same page and spell Nordic and hyphenated names
- * differently, and a string compare would read every such round as a
- * disagreement and silently decline to recover its ties.
- */
-export const reconcileRoundLeaders = (json, html) => {
-  const out = {};
-  for (const round of ['round1', 'round2', 'round3']) {
-    const j = (json?.[round] || []).filter(Boolean);
-    const h = (html?.[round] || []).filter(Boolean);
-    if (!h.length) { out[round] = j; continue; }
-    if (!j.length) { out[round] = h; continue; }
-    const jsonIsSubset = j.every(n => h.some(m => namesMatch(m, n)));
-    out[round] = jsonIsSubset ? h : j;
-  }
-  return out;
-};
+export { reconcileRoundLeaders };
 
 function parseResults(html) {
   const nd = extractNextData(html);
