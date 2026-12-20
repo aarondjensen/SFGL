@@ -75,6 +75,7 @@ const isMajorByName = (name) => MAJOR_NAME_PATTERNS.some(re => re.test(String(na
 const SIGNATURE_PURSE_THRESHOLD = 20_000_000;
 
 import { extractNextData, isPgaTourTournament } from './_constants.js';
+import { fetchT } from './_fetch.js';
 
 // Pull a value out of an object trying a sequence of possible field paths.
 // Each path can be either a simple key ("name") or a dotted path ("a.b.c").
@@ -276,7 +277,7 @@ async function scrapeSchedule(season) {
   let usedUrl = null;
   for (const url of urlsToTry) {
     try {
-      const resp = await fetch(url, { headers: HEADERS });
+      const resp = await fetchT(url, { headers: HEADERS }, 12000);
       if (!resp.ok) {
         warnings.push(`${url} → HTTP ${resp.status}`);
         continue;

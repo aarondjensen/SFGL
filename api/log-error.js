@@ -33,6 +33,8 @@
 //                        Defaults to errors@sfglgolf.com if unset.
 // ============================================================================
 
+import { fetchT } from './_fetch.js';
+
 const BREVO_API = 'https://api.brevo.com/v3/smtp/email';
 
 // Truncate to defend against a misbehaving client sending mega-payloads.
@@ -179,7 +181,7 @@ export default async function handler(req, res) {
       htmlContent: htmlBody,
     };
 
-    const brevoResp = await fetch(BREVO_API, {
+    const brevoResp = await fetchT(BREVO_API, {
       method: 'POST',
       headers: {
         'api-key': apiKey,
@@ -187,7 +189,7 @@ export default async function handler(req, res) {
         'Accept': 'application/json',
       },
       body: JSON.stringify(brevoBody),
-    });
+    }, 10000);
 
     if (!brevoResp.ok) {
       const text = await brevoResp.text();

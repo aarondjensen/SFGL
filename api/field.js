@@ -16,6 +16,7 @@ import { safeEqual } from './_auth.js';
 import { SEASON } from './_league.js';
 import { NameMap, NameSet, resolveAlias } from './_playerNames.js';
 import { applyCors } from './_cors.js';
+import { fetchT } from './_fetch.js';
 
 function walkAll(obj, fn) {
   if (!obj || typeof obj !== 'object') return;
@@ -136,7 +137,7 @@ function joinPlayersToTeeTimes(players, teeTimeMap) {
 
 // ── Get upcoming tournament from schedule ─────────────────────────────────────
 async function getUpcomingTournament() {
-  const resp = await fetch('https://www.pgatour.com/schedule', { headers: HEADERS });
+  const resp = await fetchT('https://www.pgatour.com/schedule', { headers: HEADERS }, 12000);
   if (!resp.ok) throw new Error(`Schedule ${resp.status}`);
   const nd = extractNextData(await resp.text());
   if (!nd) throw new Error('No __NEXT_DATA__ on schedule');
@@ -572,7 +573,7 @@ async function findESPNEvent(fromOffset = 0, trace = espnTrace(), maxOffset = 14
     // used to throw straight out through every caller's swallow, which turned
     // a transient network error into "ESPN has no event".
     for (const u of urls[i]) {
-      try { r = await fetch(u, { headers: ESPN_HEADERS }); }
+      try { r = await fetchT(u, { headers: ESPN_HEADERS }, 12000); }
       catch (e) { trace.sbCodes.add(`fetch:${e.message}`); r = null; continue; }
       if (r.ok) break;
       trace.sbCodes.add(String(r.status));
@@ -600,7 +601,7 @@ async function findESPNEvent(fromOffset = 0, trace = espnTrace(), maxOffset = 14
     for (const lbUrl of lbUrls) {
       trace.lbTried++;
       let r2;
-      try { r2 = await fetch(lbUrl, { headers: ESPN_HEADERS }); }
+      try { r2 = await fetchT(lbUrl, { headers: ESPN_HEADERS }, 12000); }
       catch (e) { trace.lbCodes.add(`fetch:${e.message}`); continue; }
       if (!r2.ok) { trace.lbCodes.add(String(r2.status)); continue; }
       trace.lbOk++;
@@ -971,7 +972,7 @@ async function fetchBookOdds(fieldSet, wanted, tournamentName) {
       catch { return 'url'; }
     })();
     try {
-      const r = await fetch(url, { headers: BOOK_HEADERS });
+      const r = await fetchT(url, { headers: BOOK_HEADERS }, 12000);
       if (!r.ok) { notes.push(`${label} ${r.status}`); continue; }
       const body = await r.text();
 
@@ -997,7 +998,7 @@ async function fetchBookOdds(fieldSet, wanted, tournamentName) {
       if (!ids.length) { notes.push(`${label} no id`); continue; }
       for (const id of ids) {
         for (const apiUrl of DK_API_URLS(id)) {
-          const ar = await fetch(apiUrl, { headers: BOOK_HEADERS });
+          const ar = await fetchT(apiUrl, { headers: BOOK_HEADERS }, 12000);
           if (!ar.ok) { notes.push(`eg${id} ${ar.status}`); continue; }
           let apiJson = null;
           try { apiJson = await ar.json(); } catch { notes.push(`eg${id} not json`); continue; }
@@ -1069,9 +1070,9 @@ async function fetchESPNOdds(fieldSet, wanted) {
       const id = found.event?.id;
       const comp = found.ld?.events?.[0]?.competitions?.[0]?.id || id;
       if (id) {
-        const r = await fetch(
+        const r = await fetchT(
           `https://sports.core.api.espn.com/v2/sports/golf/leagues/pga/events/${id}/competitions/${comp}/odds`,
-          { headers: ESPN_HEADERS });
+          { headers: ESPN_HEADERS }, 12000);
         if (r.ok) rows = bookOddsRows(await r.json());
       }
     }
@@ -1148,7 +1149,7 @@ export async function probeUrl(raw, find = '') {
   if (!allowed) return { error: 'host not allowed', allowedHosts: PROBE_HOSTS };
 
   try {
-    const r = await fetch(url.toString(), { headers: BOOK_HEADERS });
+    const r = await fetchT(url.toString(), { headers: BOOK_HEADERS }, 12000);
     const body = await r.text();
     let json = null;
     try { json = JSON.parse(body); } catch { /* an HTML page, then */ }
@@ -1245,7 +1246,7 @@ export default async function handler(req, res) {
     const tournament = await getUpcomingTournament();
     const slug = nameToSlug(tournament.name);
     const fieldUrl = `https://www.pgatour.com/tournaments/${year}/${slug}/${tournament.tournamentId}/field`;
-    const fieldResp = await fetch(fieldUrl, { headers: HEADERS });
+    const fieldResp = await fetchT(fieldUrl, { headers: HEADERS }, 12000);
 
     if (fieldResp.ok) {
       const fieldHtml = await fieldResp.text();
@@ -1296,7 +1297,7 @@ export default async function handler(req, res) {
         let finalTeeTimes = joinPlayersToTeeTimes(players, teeTimeMap);
         if (!finalTeeTimes.length && players.length) {
           try {
-            const ttResp = await fetch(`https://www.pgatour.com/tournaments/${year}/${slug}/${tournament.tournamentId}/tee-times`, { headers: HEADERS });
+            const ttResp = await fetchT(`https://www.pgatour.com/tournaments/${year}/${slug}/${tournament.tournamentId}/tee-times`, { headers: HEADERS }, 12000);
             if (ttResp.ok) {
               const ttNd = extractNextData(await ttResp.text());
               if (ttNd) {
@@ -1382,7 +1383,7 @@ export default async function handler(req, res) {
           oddsPage = 'no-response';
           try {
             const oddsUrl = `https://www.pgatour.com/tournaments/${year}/${slug}/${tournament.tournamentId}/odds`;
-            const oddsResp = await fetch(oddsUrl, { headers: HEADERS });
+            const oddsResp = await fetchT(oddsUrl, { headers: HEADERS }, 12000);
             oddsPage = oddsResp.ok ? 'no-embedded-json' : `http ${oddsResp.status}`;
             if (oddsResp.ok) {
               const oddsHtml = await oddsResp.text();

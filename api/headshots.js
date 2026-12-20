@@ -13,6 +13,7 @@ import { nameKey } from './_playerNames.js';
 import { SEASON } from './_league.js';
 import { HEADSHOT_OVERRIDES } from './_headshotOverrides.js';
 import { applyCors } from './_cors.js';
+import { fetchT } from './_fetch.js';
 
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
@@ -61,7 +62,7 @@ async function getBackfillEventIds(season) {
 
   try {
     const url = `https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard?dates=${season}0101-${season}1231`;
-    const resp = await fetch(url, { headers: HEADERS });
+    const resp = await fetchT(url, { headers: HEADERS }, 12000);
     if (!resp.ok) return _backfillCache.ids;
     const data = await resp.json();
     // Events come back in chronological order; keep the most recent COMPLETED
@@ -295,9 +296,9 @@ async function getPgaDirectory() {
     return _pgaDirectory.map;
   }
   try {
-    const resp = await fetch('https://www.pgatour.com/players', {
+    const resp = await fetchT('https://www.pgatour.com/players', {
       headers: { ...HEADERS, Accept: 'text/html,application/xhtml+xml,*/*;q=0.8', Referer: 'https://www.pgatour.com/' },
-    });
+    }, 12000);
     if (!resp.ok) return _pgaDirectory.map;
     const nd = extractNextData(await resp.text());
     if (!nd) return _pgaDirectory.map;
@@ -338,7 +339,7 @@ async function getCurrentPgaEventIds() {
   ];
   for (const url of endpoints) {
     try {
-      const resp = await fetch(url, { headers: HEADERS });
+      const resp = await fetchT(url, { headers: HEADERS }, 12000);
       if (!resp.ok) continue;
       const data = await resp.json();
       const ids = (data?.events || [])
@@ -379,7 +380,7 @@ async function fetchEventEntries(eventId) {
   let data = null;
   for (const url of urls) {
     try {
-      const resp = await fetch(url, { headers: HEADERS });
+      const resp = await fetchT(url, { headers: HEADERS }, 12000);
       if (resp.ok) { data = await resp.json(); break; }
     } catch { /* try the next source */ }
   }
