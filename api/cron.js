@@ -8,7 +8,7 @@
 // This consolidates what would be 5 separate functions into 1 to stay under
 // Vercel Hobby plan's 12 serverless function limit.
 
-import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { getApp } from './_admin.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getAuth } from 'firebase-admin/auth';
@@ -29,15 +29,6 @@ import {
   getSeasonEarningsByTeam, bonusesFor,
 } from './_rules.js';
 import { fetchT } from './_fetch.js';
-
-// ── Firebase Admin init ─────────────────────────────────────────────────────
-
-function getApp() {
-  if (getApps().length) return getApps()[0];
-  const sa = process.env.FIREBASE_SERVICE_ACCOUNT;
-  if (!sa) throw new Error('FIREBASE_SERVICE_ACCOUNT env var not set');
-  return initializeApp({ credential: cert(JSON.parse(sa)) });
-}
 
 const db = getFirestore(getApp());
 const messaging = getMessaging(getApp());

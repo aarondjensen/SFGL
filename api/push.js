@@ -30,7 +30,7 @@
 // the test push from AdminView.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { getApp } from './_admin.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getAuth } from 'firebase-admin/auth';
@@ -40,14 +40,6 @@ import { safeEqual, bearerToken } from './_auth.js';
 const ALLOWED_ORIGINS = new Set(['https://www.sfglgolf.com', 'https://sfglgolf.com']);
 const MAX_TITLE = 120;
 const MAX_BODY = 400;
-
-// ── Firebase Admin init (mirrors api/cron.js pattern) ───────────────────────
-function getApp() {
-  if (getApps().length) return getApps()[0];
-  const sa = process.env.FIREBASE_SERVICE_ACCOUNT;
-  if (!sa) throw new Error('FIREBASE_SERVICE_ACCOUNT env var not set');
-  return initializeApp({ credential: cert(JSON.parse(sa)) });
-}
 
 const db = getFirestore(getApp());
 const messaging = getMessaging(getApp());
