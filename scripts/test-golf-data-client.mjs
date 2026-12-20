@@ -63,4 +63,10 @@ await test('handlers try the service first and keep their own scrape as the fall
   assert.ok(res.includes('fetchServiceResults(') && res.includes('parseResults(html)'), 'results fallback parse still present');
 });
 
+await test('pgat-stats reads golf-data season-stats and no longer scrapes the FedExCup standings page', () => {
+  const cron = readFileSync('api/cron.js', 'utf8');
+  assert.ok(cron.includes('/api/v1/season-stats'), 'handlePgatStats calls the service');
+  assert.ok(!cron.includes('pgatParseStatsFromNextData') && !cron.includes('PGAT_STATS_URLS'), 'old scraper removed');
+});
+
 console.log(`\n${passed} passed`);

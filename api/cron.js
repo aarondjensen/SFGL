@@ -12,7 +12,7 @@ import { getApp } from './_admin.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getAuth } from 'firebase-admin/auth';
-import { isEventEnabled, dedupeTokenDocs, extractNextData } from './_constants.js';
+import { isEventEnabled, dedupeTokenDocs, GOLF_DATA_URL } from './_constants.js';
 import { safeEqual } from './_auth.js';
 import { COMMISSIONER_ACTIONS, requireCommissioner } from './_cronAuth.js';
 import { handleSyncCronSchedule } from './_cronSync.js';
@@ -1463,144 +1463,24 @@ async function handleProcessResults(res) {
 // ─────────────────────────────────────────────────────────────────────────────
 // PGAT Stats Sync
 // ─────────────────────────────────────────────────────────────────────────────
-// Scrapes pgatour.com __NEXT_DATA__ for season earnings/events/cuts. Lives
-// inside cron.js (instead of its own api/pgat-stats.js file) so the commish
-// doesn't have to remember to deploy a separate function — adding endpoints
-// is the most reliably-forgotten deploy step.
+// Season money and events played per player. Served by the shared golf-data service (/api/v1/season-stats),
+// which reads pgatour.com's structured stat pages (Official Money, events). This used to walk the whole
+// __NEXT_DATA__ payload of the FedExCup standings page and returned a column that was not money (the top
+// earner showed 331), so that scraper is gone rather than kept as a fallback that returns wrong numbers.
+// "Cuts made" is not published in a stat we can read, so it is not returned.
 //
-// Called from AdminView's "Sync PGAT Stats" button via:
-//   GET /api/cron?action=pgat-stats
-// No auth required (parallel to notify-results).
-const PGAT_STATS_URLS = [
-  'https://www.pgatour.com/stats/detail/02671',          // Money Earned
-  'https://www.pgatour.com/stats/category/money/02671',  // alternate route
-  'https://www.pgatour.com/fedexcup/standings',          // FedEx Cup (includes earnings)
-];
-
-const PGAT_FETCH_HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
-  'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-  'Accept-Language': 'en-US,en;q=0.5',
-  'Referer': 'https://www.pgatour.com/',
-};
-
-function pgatParseStatsFromNextData(nd) {
-  const NAME_KEYS  = ['displayName', 'playerName', 'name', 'fullName'];
-  const MONEY_KEYS = ['money', 'earnings', 'officialMoney', 'moneyEarned', 'amount', 'statValue'];
-  const EVENT_KEYS = ['events', 'eventsPlayed', 'tournaments', 'tournamentsPlayed', 'starts'];
-  const CUTS_KEYS  = ['cutsMade', 'cuts', 'madeCuts'];
-
-  const map = new Map();
-  const numFromAny = (raw) => {
-    if (raw === null || raw === undefined) return null;
-    if (typeof raw === 'number' && isFinite(raw)) return raw;
-    if (typeof raw === 'string') {
-      const cleaned = raw.replace(/[$,]/g, '').trim();
-      const n = parseFloat(cleaned);
-      return isNaN(n) ? null : n;
-    }
-    return null;
-  };
-  const findOne = (obj, keys) => {
-    if (!obj || typeof obj !== 'object') return null;
-    for (const k of keys) {
-      if (k in obj) { const v = numFromAny(obj[k]); if (v !== null) return v; }
-    }
-    return null;
-  };
-  const findName = (obj) => {
-    if (!obj || typeof obj !== 'object') return null;
-    const src = obj.player || obj;
-    for (const k of NAME_KEYS) {
-      if (typeof src[k] === 'string' && src[k].trim().length > 2) return src[k].trim();
-    }
-    return null;
-  };
-  const walk = (obj) => {
-    if (!obj || typeof obj !== 'object') return;
-    if (Array.isArray(obj)) { obj.forEach(walk); return; }
-    const name = findName(obj);
-    if (name) {
-      let earnings = findOne(obj, MONEY_KEYS) ?? findOne(obj.player || {}, MONEY_KEYS);
-      let events   = findOne(obj, EVENT_KEYS) ?? findOne(obj.player || {}, EVENT_KEYS);
-      let cuts     = findOne(obj, CUTS_KEYS)  ?? findOne(obj.player || {}, CUTS_KEYS);
-      if (Array.isArray(obj.stats)) {
-        for (const s of obj.stats) {
-          const sn = String(s?.statName || s?.name || '').toLowerCase();
-          const sv = numFromAny(s?.value ?? s?.statValue);
-          if (sv === null) continue;
-          if (earnings === null && /money|earning/.test(sn)) earnings = sv;
-          if (events   === null && /event|start/.test(sn))   events   = sv;
-          if (cuts     === null && /cut/.test(sn))           cuts     = sv;
-        }
-      }
-      if (earnings !== null || events !== null || cuts !== null) {
-        const prev = map.get(name) || { earnings: 0, eventsPlayed: 0, cutsMade: 0 };
-        map.set(name, {
-          earnings:     Math.max(prev.earnings,     earnings || 0),
-          eventsPlayed: Math.max(prev.eventsPlayed, events   || 0),
-          cutsMade:     Math.max(prev.cutsMade,     cuts     || 0),
-        });
-      }
-    }
-    Object.values(obj).forEach(walk);
-  };
-  walk(nd);
-  return [...map.entries()].map(([name, stats]) => ({ name, ...stats }));
-}
-
-async function pgatFetchAndParse(url, timeoutMs = 7000) {
-  // Per-fetch AbortController timeout so a slow PGA Tour URL can't burn the
-  // whole 10s Vercel Hobby budget. Without this, sequential fetches with
-  // unbounded latency triggered Vercel's HTML "function timed out" page,
-  // which the client then choked on with "Unexpected token 'T'" trying to
-  // parse the HTML as JSON.
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const resp = await fetch(url, { headers: PGAT_FETCH_HEADERS, signal: controller.signal });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status} from ${url}`);
-    const html = await resp.text();
-    const nd = extractNextData(html);
-    if (!nd) throw new Error(`No __NEXT_DATA__ on ${url}`);
-    return pgatParseStatsFromNextData(nd);
-  } catch (err) {
-    if (err.name === 'AbortError') throw new Error(`Timeout (${timeoutMs}ms) fetching ${url}`);
-    throw err;
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
-
+//   GET /api/cron?action=pgat-stats        (no auth, parallel to notify-results)
+// -> { players: [{ name, pgaId, earnings, eventsPlayed }], count, season, through }
 async function handlePgatStats(res) {
-  // Fire all 3 URLs in parallel — overall finishes in ~7s max regardless of
-  // PGA Tour latency, well under Vercel's 10s Hobby-plan limit.
-  const results = await Promise.allSettled(
-    PGAT_STATS_URLS.map(url => pgatFetchAndParse(url))
-  );
-  const tried = [];
-  let bestPlayers = [];
-  let lastError = null;
-  results.forEach((r, i) => {
-    const url = PGAT_STATS_URLS[i];
-    if (r.status === 'fulfilled') {
-      const players = r.value;
-      const withEarnings = players.filter(p => (p.earnings || 0) > 0);
-      tried.push({ url, count: withEarnings.length });
-      if (withEarnings.length > bestPlayers.length) bestPlayers = withEarnings;
-    } else {
-      lastError = r.reason?.message || String(r.reason);
-      tried.push({ url, error: lastError });
-    }
-  });
-  if (bestPlayers.length === 0) {
-    return res.status(502).json({ error: 'No PGA Tour stats data could be parsed', attempts: tried, lastError });
+  try {
+    const r = await fetchT(`${GOLF_DATA_URL}/api/v1/season-stats`, {}, 20000);
+    if (!r.ok) return res.status(502).json({ error: `golf-data season-stats returned ${r.status}` });
+    const j = await r.json();
+    if (!Array.isArray(j.players) || !j.players.length) return res.status(502).json({ error: 'golf-data season-stats had no players' });
+    return res.status(200).json({ players: j.players, count: j.count ?? j.players.length, season: j.season ?? null, through: j.through ?? null });
+  } catch (err) {
+    return res.status(502).json({ error: `golf-data season-stats unavailable: ${err.message}` });
   }
-  return res.status(200).json({
-    players: bestPlayers.sort((a, b) => b.earnings - a.earnings),
-    count: bestPlayers.length,
-    sourceAttempts: tried,
-  });
 }
 
 // ── Action: offseason-reminder ──────────────────────────────────────────────
